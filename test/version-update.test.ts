@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UpdateModal } from '../src/client/components/UpdateModal';
 import { APP_VERSION, isNewerSemver, normalizeUpstreamRepo } from '../src/shared/version';
 import worker from '../src/worker/index';
 import type { Env } from '../src/worker/env';
@@ -78,7 +81,7 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
       fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'),
     ) as { version: string };
     expect(APP_VERSION).toBe(pkg.version);
-    expect(APP_VERSION).toBe('1.3.5');
+    expect(APP_VERSION).toBe('1.3.6');
 
     expect(isNewerSemver('1.2.0', 'v1.3.0')).toBe(true);
     expect(isNewerSemver('1.2.0', '1.10.0')).toBe(true);
@@ -225,5 +228,31 @@ describe('GitHub Release Version Checker & Sync Updater', () => {
     expect(errJson.data.source).toBe('fallback');
     expect(errJson.data.check_error).toBeTruthy();
     expect(cacheStore.size).toBe(0);
+  });
+
+  it('renders Facebook author, Facebook community group, and MoMo Donate links safely in UpdateModal', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(UpdateModal, {
+        open: true,
+        status: null,
+        checking: false,
+        onClose: () => {},
+        onCheckNow: () => {},
+        onDismissVersion: () => {},
+      }),
+    );
+
+    const expectedUrls = [
+      'https://www.facebook.com/ptn1411/',
+      'https://www.facebook.com/groups/1131270302617994',
+      'https://me.momo.vn/ptn1411',
+    ];
+    for (const url of expectedUrls) {
+      expect(html).toContain(`href="${url}"`);
+      const anchorRe = new RegExp(`<a[^>]*href="${url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`);
+      const match = html.match(anchorRe);
+      expect(match?.[0]).toContain('target="_blank"');
+      expect(match?.[0]).toContain('rel="noopener noreferrer"');
+    }
   });
 });

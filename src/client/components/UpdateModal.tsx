@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ExternalLink, RefreshCw, Sparkles, CheckCircle2, X, GitBranch } from 'lucide-react';
+import { ExternalLink, RefreshCw, Sparkles, CheckCircle2, X, GitBranch, Users, Heart } from 'lucide-react';
 import type { SystemVersionStatus } from '../../shared/types';
 import { APP_VERSION } from '../../shared/version';
 
@@ -157,6 +157,42 @@ export function UpdateModal({
                 Tạm ẩn bản v{latestVersion}
               </button>
             )}
+          </div>
+
+          <div className="flat-well" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '13.5px' }}>
+              <Users size={14} aria-hidden="true" />
+              <span>Cộng đồng & Ủng hộ dự án</span>
+            </strong>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <a
+                href="https://www.facebook.com/ptn1411/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm"
+              >
+                <ExternalLink size={13} aria-hidden="true" />
+                <span>Facebook tác giả</span>
+              </a>
+              <a
+                href="https://www.facebook.com/groups/1131270302617994"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm"
+              >
+                <Users size={13} aria-hidden="true" />
+                <span>Nhóm cộng đồng Facebook</span>
+              </a>
+              <a
+                href="https://me.momo.vn/ptn1411"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn btn-sm"
+              >
+                <Heart size={13} aria-hidden="true" />
+                <span>Donate (MoMo)</span>
+              </a>
+            </div>
           </div>
         </div>
       </div>
