@@ -18,6 +18,7 @@ import type {
   OrderLineItem,
   ParsedTransactionResult,
   PaymentLinkRecord,
+  PublicLegalInfo,
   PublicPaymentCheckout,
   ReceiptVerificationResult,
   ScannedMenuResult,
@@ -422,6 +423,9 @@ export const api = {
 
   getPublicPayLink: (slug: string) =>
     requestJson<{ data: PublicPaymentCheckout }>(`/api/public/pay/${encodeURIComponent(slug)}`),
+
+  getPublicLegal: () =>
+    requestJson<{ data: PublicLegalInfo }>('/api/public/legal'),
 
   getStaffFeed: (staffToken: string) =>
     requestJson<{

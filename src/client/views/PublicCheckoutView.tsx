@@ -573,6 +573,10 @@ export function PublicCheckoutView({ slug }: { slug: string }) {
                   )}
                 </div>
               )}
+              <div style={{ marginTop: 8, fontSize: '12px', color: 'var(--ink-muted)', lineHeight: 1.45 }}>
+                {checkout.checkout_tax_note?.trim() ||
+                  'Tổng tiền thanh toán do cửa hàng cung cấp; vui lòng liên hệ cửa hàng để xác nhận thuế VAT, hoá đơn điện tử hoặc phí vận chuyển (nếu có).'}
+              </div>
             </section>
           )}
 
@@ -835,6 +839,43 @@ export function PublicCheckoutView({ slug }: { slug: string }) {
             </>
           )}
         </div>
+
+        <footer
+          style={{
+            borderTop: '1px solid var(--border-subtle)',
+            padding: '12px 20px 16px',
+            fontSize: '12px',
+            color: 'var(--ink-muted)',
+            lineHeight: 1.55,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            textAlign: 'center',
+          }}
+        >
+          <div>
+            <strong>{checkout.app_title}</strong>
+            {checkout.shop_tax_id ? ` · MST: ${checkout.shop_tax_id}` : ''}
+            {checkout.shop_address ? ` · ${checkout.shop_address}` : ''}
+            {checkout.shop_phone ? ` · ĐT: ${checkout.shop_phone}` : ''}
+            {checkout.shop_email ? ` · Email: ${checkout.shop_email}` : ''}
+          </div>
+          {checkout.shop_refund_policy?.trim() && (
+            <div>Chính sách đổi trả / hoàn tiền: {checkout.shop_refund_policy.trim()}</div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <a
+              href="/chinh-sach-bao-mat"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'underline' }}
+            >
+              Chính sách bảo vệ dữ liệu &amp; Khiếu nại
+            </a>
+            <span aria-hidden="true">·</span>
+            <span>Biên lai xác nhận tham khảo — không thay thế hoá đơn điện tử</span>
+          </div>
+        </footer>
       </div>
     </main>
   );

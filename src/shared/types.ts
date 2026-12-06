@@ -172,9 +172,33 @@ export interface PublicPaymentCheckout {
   app_title: string;
   shop_phone?: string;
   shop_address?: string;
+  shop_email?: string;
+  shop_tax_id?: string;
+  shop_refund_policy?: string;
+  checkout_tax_note?: string;
   receipt_footer?: string;
   receipt_logo?: string;
   receipt_style?: ReceiptStyleConfig;
+}
+
+export interface PublicLegalInfo {
+  app_title: string;
+  shop_name: string;
+  shop_tax_id: string;
+  shop_address: string;
+  shop_phone: string;
+  shop_email: string;
+  shop_refund_policy: string;
+  checkout_tax_note: string;
+  policy_version: string;
+  features: {
+    ai_enabled: boolean;
+    ai_custom_provider: boolean;
+    telegram_enabled: boolean;
+    google_auth_enabled: boolean;
+    mcp_enabled: boolean;
+    turnstile_enabled: boolean;
+  };
 }
 
 export type QrStudioTemplate = 'sepay' | 'standee' | 'compact' | 'qronly' | 'halftone';
@@ -325,6 +349,11 @@ export interface AppSettings {
   shop_name: string;
   shop_phone: string;
   shop_address: string;
+  shop_email: string;
+  shop_tax_id: string;
+  shop_refund_policy: string;
+  checkout_tax_note: string;
+  public_mask_customer_name: boolean;
   receipt_footer: string;
   qr_subtitle: string;
   qr_preset_tags: string[];

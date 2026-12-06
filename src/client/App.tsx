@@ -86,6 +86,9 @@ const ApiDocsView = lazy(() =>
 const PublicCheckoutView = lazy(() =>
   import('./views/PublicCheckoutView').then((m) => ({ default: m.PublicCheckoutView })),
 );
+const PrivacyPolicyView = lazy(() =>
+  import('./views/PrivacyPolicyView').then((m) => ({ default: m.PrivacyPolicyView })),
+);
 const StaffPortalView = lazy(() =>
   import('./views/StaffPortalView').then((m) => ({ default: m.StaffPortalView })),
 );
@@ -962,12 +965,23 @@ export default function App() {
   const publicPayMatch = pathname.match(/^\/pay\/([a-zA-Z0-9_-]{4,32})\/?$/);
   const staffMatch = pathname.match(/^\/staff\/([a-zA-Z0-9_-]{8,128})\/?$/);
   const docsMatch = pathname.match(/^\/docs\/?$/);
+  const privacyMatch = pathname.match(/^\/(?:chinh-sach-bao-mat|privacy)\/?$/);
 
   useEffect(() => {
-    if (publicPayMatch || staffMatch || docsMatch) {
+    if (publicPayMatch || staffMatch || docsMatch || privacyMatch) {
       document.documentElement.dataset.theme = readInitialTheme();
     }
-  }, [publicPayMatch, staffMatch, docsMatch]);
+  }, [publicPayMatch, staffMatch, docsMatch, privacyMatch]);
+
+  if (privacyMatch) {
+    return (
+      <ToastProvider>
+        <Suspense fallback={<RouteFallback />}>
+          <PrivacyPolicyView />
+        </Suspense>
+      </ToastProvider>
+    );
+  }
 
   if (docsMatch) {
     return (

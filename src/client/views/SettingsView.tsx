@@ -307,6 +307,11 @@ export function SettingsView({
   const [shopName, setShopName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
   const [shopAddress, setShopAddress] = useState('');
+  const [shopEmail, setShopEmail] = useState('');
+  const [shopTaxId, setShopTaxId] = useState('');
+  const [shopRefundPolicy, setShopRefundPolicy] = useState('');
+  const [checkoutTaxNote, setCheckoutTaxNote] = useState('');
+  const [publicMaskCustomerName, setPublicMaskCustomerName] = useState(true);
   const [receiptFooter, setReceiptFooter] = useState('Cảm ơn Quý khách và hẹn gặp lại!');
   const [qrSubtitle, setQrSubtitle] = useState('Quét mã VietQR để thanh toán');
   const [qrPresetTags, setQrPresetTags] = useState<string[]>(DEFAULT_QR_TAGS);
@@ -436,6 +441,11 @@ export function SettingsView({
     setShopName(s.shop_name || '');
     setShopPhone(s.shop_phone || '');
     setShopAddress(s.shop_address || '');
+    setShopEmail(s.shop_email || '');
+    setShopTaxId(s.shop_tax_id || '');
+    setShopRefundPolicy(s.shop_refund_policy || '');
+    setCheckoutTaxNote(s.checkout_tax_note || '');
+    setPublicMaskCustomerName(s.public_mask_customer_name !== false);
     setReceiptFooter(s.receipt_footer || 'Cảm ơn Quý khách và hẹn gặp lại!');
     setQrSubtitle(s.qr_subtitle || 'Quét mã VietQR để thanh toán');
     setQrPresetTags(s.qr_preset_tags?.length ? s.qr_preset_tags : DEFAULT_QR_TAGS);
@@ -555,6 +565,11 @@ export function SettingsView({
       shopName.trim() !== (settings.shop_name || '') ||
       shopPhone.trim() !== (settings.shop_phone || '') ||
       shopAddress.trim() !== (settings.shop_address || '') ||
+      shopEmail.trim() !== (settings.shop_email || '') ||
+      shopTaxId.trim() !== (settings.shop_tax_id || '') ||
+      shopRefundPolicy.trim() !== (settings.shop_refund_policy || '') ||
+      checkoutTaxNote.trim() !== (settings.checkout_tax_note || '') ||
+      publicMaskCustomerName !== (settings.public_mask_customer_name !== false) ||
       receiptFooter.trim() !== (settings.receipt_footer || '') ||
       qrSubtitle.trim() !== (settings.qr_subtitle || '') ||
       qrPresetTags.join(',') !== (settings.qr_preset_tags || []).join(',') ||
@@ -867,6 +882,11 @@ export function SettingsView({
         shop_name: shopName.trim(),
         shop_phone: shopPhone.trim(),
         shop_address: shopAddress.trim(),
+        shop_email: shopEmail.trim(),
+        shop_tax_id: shopTaxId.trim(),
+        shop_refund_policy: shopRefundPolicy.trim(),
+        checkout_tax_note: checkoutTaxNote.trim(),
+        public_mask_customer_name: publicMaskCustomerName,
         receipt_footer: receiptFooter.trim(),
         receipt_logo: receiptLogo,
         receipt_style: receiptStyle,
@@ -1573,6 +1593,71 @@ export function SettingsView({
                   onChange={(e) => setShopAddress(e.target.value)}
                 />
               </label>
+
+              <div className="form-grid">
+                <label className="field">
+                  <span className="field-label">Email tiếp nhận khiếu nại &amp; yêu cầu dữ liệu</span>
+                  <input
+                    type="email"
+                    className="input"
+                    placeholder="VD: hotro@shopcuaban.vn"
+                    value={shopEmail}
+                    onChange={(e) => setShopEmail(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field-label">Mã số thuế / Mã số hộ kinh doanh (tùy chọn)</span>
+                  <input
+                    className="input mono"
+                    placeholder="VD: 0123456789"
+                    value={shopTaxId}
+                    onChange={(e) => setShopTaxId(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              <label className="field">
+                <span className="field-label">Ghi chú thuế &amp; phí vận chuyển trên trang /pay/:slug</span>
+                <input
+                  className="input"
+                  placeholder="VD: Giá đã bao gồm VAT, chưa gồm phí ship (nếu có)"
+                  value={checkoutTaxNote}
+                  onChange={(e) => setCheckoutTaxNote(e.target.value)}
+                />
+              </label>
+
+              <label className="field">
+                <span className="field-label">Chính sách đổi trả / hoàn tiền &amp; xử lý chuyển dư (tùy chọn)</span>
+                <textarea
+                  className="input"
+                  rows={2}
+                  placeholder="VD: Hỗ trợ đổi trả trong 7 ngày nếu sản phẩm lỗi; hoàn lại tiền chuyển dư trong 24h qua tài khoản ngân hàng."
+                  value={shopRefundPolicy}
+                  onChange={(e) => setShopRefundPolicy(e.target.value)}
+                />
+              </label>
+
+              <label className="checkbox-row" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={publicMaskCustomerName}
+                  onChange={(e) => setPublicMaskCustomerName(e.target.checked)}
+                />
+                <span>Che bớt tên khách hàng trên link thanh toán công khai <code>/pay/:slug</code></span>
+              </label>
+
+              <div className="flat-well" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
+                Các thông tin pháp lý trên sẽ tự động điền vào trang{' '}
+                <a
+                  href="/chinh-sach-bao-mat"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: 'var(--accent)', fontWeight: 600 }}
+                >
+                  Xem trang Chính sách bảo mật công khai (/chinh-sach-bao-mat)
+                </a>{' '}
+                và chân trang thanh toán <code>/pay/:slug</code> để hỗ trợ tuân thủ quy định bảo vệ dữ liệu &amp; TMĐT tại Việt Nam.
+              </div>
 
               <div className="form-grid">
                 <label className="field">

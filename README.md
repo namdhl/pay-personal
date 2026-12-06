@@ -249,6 +249,17 @@ pay-personal/
 
 ---
 
+## Lưu ý pháp lý & Thương hiệu (Dành cho người tự triển khai)
+
+- **Dự án độc lập & không liên kết thương hiệu:** Pay Personal là phần mềm mã nguồn mở độc lập do người dùng tự triển khai trên tài khoản Cloudflare cá nhân. Dự án không liên kết, không đại diện và không phải sản phẩm chính thức của SePay; tên gọi `SePay` trong các tuỳ chọn webhook / API chỉ phục vụ khả năng tương thích kỹ thuật với các plugin sẵn có.
+- **Mô hình tự sử dụng / tự đối soát:** Phần mềm được thiết kế để chủ tài khoản ngân hàng tự đối soát biến động số dư và tạo mã VietQR cho chính mình — **không phải** dịch vụ trung gian thanh toán, thu hộ hay chi hộ cho bên thứ ba. Nếu bạn có ý định cung cấp thành dịch vụ cho nhiều cửa hàng/người bán khác sử dụng chung, hãy tham vấn luật sư về quy định trung gian thanh toán và thương mại điện tử trước khi triển khai.
+- **Chuẩn bị tuân thủ khi dùng thu tiền khách hàng tại Việt Nam:**
+  1. Vào **Cài đặt cửa hàng** để điền đầy đủ *Tên đơn vị, Mã số thuế / Mã số hộ kinh doanh, Địa chỉ, Số điện thoại, Email tiếp nhận khiếu nại, Ghi chú thuế/phí vận chuyển* và *Chính sách đổi trả / hoàn tiền*. Hệ thống sẽ tự đồng bộ các thông tin này ra chân trang thanh toán công khai (`/pay/:slug`) và trang Chính sách bảo vệ dữ liệu (`/chinh-sach-bao-mat`).
+  2. Dữ liệu giao dịch lưu trên **Cloudflare D1** (và các dịch vụ tuỳ chọn như Telegram, Workers AI, API AI bên thứ ba) đặt ở nước ngoài. Nếu vận hành cho hoạt động kinh doanh, hãy tham vấn luật sư về nghĩa vụ lập hồ sơ đánh giá tác động chuyển dữ liệu cá nhân xuyên biên giới theo **Luật Bảo vệ dữ liệu cá nhân 91/2025/QH15** và **Nghị định 356/2025/NĐ-CP**, cũng như nghĩa vụ thông báo nền tảng thương mại điện tử theo **Luật Thương mại điện tử 122/2025/QH15** và **Nghị định 248/2026/NĐ-CP** (nếu dùng làm trang đặt hàng/bán hàng trực tiếp).
+  3. Ảnh biên lai K58/K80/A5 do ứng dụng tạo chỉ là phiếu xác nhận thanh toán nội bộ, không thay thế hoá đơn điện tử theo quy định pháp luật về thuế.
+
+---
+
 ## Giấy phép
 
 Phát hành theo giấy phép [MIT](LICENSE).

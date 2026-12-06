@@ -9,6 +9,7 @@ import type {
   CatalogFieldMapping,
   EdgeCapabilities,
   OrderLineItem,
+  PublicLegalInfo,
   QrStudioTemplate,
   TransactionRecord,
 } from '../shared/types';
@@ -1056,6 +1057,33 @@ async function handleApiRequest(
     );
     if (!checkout) return json({ error: 'Không tìm thấy liên kết thanh toán' }, 404);
     return json({ data: checkout });
+  }
+
+  if (method === 'GET' && path === '/api/public/legal') {
+    const settings = await getSettings(env.DB, env);
+    const legalInfo: PublicLegalInfo = {
+      app_title: settings.shop_name.trim() || env.APP_TITLE || 'Pay Personal',
+      shop_name: settings.shop_name.trim(),
+      shop_tax_id: settings.shop_tax_id.trim(),
+      shop_address: settings.shop_address.trim(),
+      shop_phone: settings.shop_phone.trim(),
+      shop_email: settings.shop_email.trim(),
+      shop_refund_policy: settings.shop_refund_policy.trim(),
+      checkout_tax_note: settings.checkout_tax_note.trim(),
+      policy_version: '1.0',
+      features: {
+        ai_enabled: Boolean(settings.ai_fallback_enabled || env.AI),
+        ai_custom_provider:
+          settings.ai_provider === 'openai_compatible' && Boolean(settings.ai_custom_base_url.trim()),
+        telegram_enabled: Boolean(
+          settings.telegram_enabled && settings.telegram_bot_token.trim() && settings.telegram_chat_id.trim(),
+        ),
+        google_auth_enabled: Boolean(settings.google_auth_enabled && settings.google_client_id.trim()),
+        mcp_enabled: Boolean(settings.mcp_enabled),
+        turnstile_enabled: Boolean(env.TURNSTILE_SITE_KEY?.trim() && env.TURNSTILE_SECRET_KEY?.trim()),
+      },
+    };
+    return json({ data: legalInfo });
   }
 
   if (method === 'GET' && path === '/api/banks') {

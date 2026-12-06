@@ -357,7 +357,7 @@ export function LoginView({
           </div>
 
           <div className="login-badge-strip" aria-label="Ưu điểm nổi bật">
-            <span className="rail-pill">Riêng tư 100%</span>
+            <span className="rail-pill">Tự lưu trữ trên Cloudflare</span>
             <span className="rail-pill">40+ Ngân hàng VN</span>
             <span className="rail-pill">Lưu trữ an toàn</span>
           </div>
@@ -621,6 +621,27 @@ export function LoginView({
               </div>
             </div>
           )}
+
+          <div
+            style={{
+              marginTop: 18,
+              paddingTop: 12,
+              borderTop: '1px solid var(--border-subtle)',
+              textAlign: 'center',
+              fontSize: '12px',
+              color: 'var(--ink-muted)',
+              display: 'flex',
+              justifyContent: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <a href="/chinh-sach-bao-mat" style={{ color: 'var(--accent)', fontWeight: 500 }}>
+              Chính sách bảo vệ dữ liệu cá nhân
+            </a>
+            <span aria-hidden="true">·</span>
+            <span>Mã nguồn mở tự chạy độc lập</span>
+          </div>
         </section>
       </div>
     </main>

@@ -1056,6 +1056,11 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     shop_name: map.get('shop_name') ?? '',
     shop_phone: map.get('shop_phone') ?? '',
     shop_address: map.get('shop_address') ?? '',
+    shop_email: map.get('shop_email') ?? '',
+    shop_tax_id: map.get('shop_tax_id') ?? '',
+    shop_refund_policy: map.get('shop_refund_policy') ?? '',
+    checkout_tax_note: map.get('checkout_tax_note') ?? '',
+    public_mask_customer_name: map.get('public_mask_customer_name') !== 'false',
     receipt_footer: map.get('receipt_footer') ?? 'Cảm ơn Quý khách và hẹn gặp lại!',
     qr_subtitle: map.get('qr_subtitle') ?? 'Quét mã VietQR để thanh toán',
     qr_preset_tags: map.has('qr_preset_tags')
@@ -1276,6 +1281,21 @@ export async function updateSettings(
   }
   if (patch.shop_address !== undefined) {
     entries.push(['shop_address', String(patch.shop_address).trim().slice(0, 160)]);
+  }
+  if (patch.shop_email !== undefined) {
+    entries.push(['shop_email', String(patch.shop_email).trim().slice(0, 120)]);
+  }
+  if (patch.shop_tax_id !== undefined) {
+    entries.push(['shop_tax_id', String(patch.shop_tax_id).trim().slice(0, 40)]);
+  }
+  if (patch.shop_refund_policy !== undefined) {
+    entries.push(['shop_refund_policy', String(patch.shop_refund_policy).trim().slice(0, 500)]);
+  }
+  if (patch.checkout_tax_note !== undefined) {
+    entries.push(['checkout_tax_note', String(patch.checkout_tax_note).trim().slice(0, 160)]);
+  }
+  if (patch.public_mask_customer_name !== undefined) {
+    entries.push(['public_mask_customer_name', Boolean(patch.public_mask_customer_name) ? 'true' : 'false']);
   }
   if (patch.receipt_footer !== undefined) {
     entries.push(['receipt_footer', String(patch.receipt_footer).trim().slice(0, 160)]);
@@ -2298,6 +2318,20 @@ export async function listPaymentLinks(
   return results.map(mapPaymentLinkRow);
 }
 
+export function maskCustomerName(name: string | null): string | null {
+  const trimmed = (name || '').trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(/\s+/);
+  if (parts.length === 1) {
+    const word = parts[0];
+    return word.length <= 2 ? `${word[0]}*` : `${word[0]}***`;
+  }
+  if (parts.length === 2) {
+    return `${parts[0][0]}*** ${parts[1]}`;
+  }
+  return `${parts[0]} *** ${parts[parts.length - 1]}`;
+}
+
 export async function getPublicPaymentLinkBySlug(
   db: D1Database,
   slug: string,
@@ -2322,11 +2356,15 @@ export async function getPublicPaymentLinkBySlug(
   }
   const remaining =
     link.expected_amount > 0 ? Math.max(0, link.expected_amount - link.paid_amount) : 0;
+  const maskedCustomerName =
+    settings?.public_mask_customer_name === false
+      ? link.customer_name
+      : maskCustomerName(link.customer_name);
   return {
     slug: link.slug,
     order_code: link.order_code,
     title: link.title,
-    customer_name: link.customer_name,
+    customer_name: maskedCustomerName,
     expected_amount: link.expected_amount,
     paid_amount: link.paid_amount,
     remaining_amount: remaining,
@@ -2345,6 +2383,10 @@ export async function getPublicPaymentLinkBySlug(
       ? {
           shop_phone: settings.shop_phone,
           shop_address: settings.shop_address,
+          shop_email: settings.shop_email,
+          shop_tax_id: settings.shop_tax_id,
+          shop_refund_policy: settings.shop_refund_policy,
+          checkout_tax_note: settings.checkout_tax_note,
           receipt_footer: settings.receipt_footer,
           receipt_logo: settings.receipt_logo,
           receipt_style: settings.receipt_style,
