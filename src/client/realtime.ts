@@ -76,11 +76,14 @@ export function useRealtimeTransactions(
   enabled: boolean,
   onTransaction: (tx: TransactionRecord) => void,
   staffToken?: string,
+  onTransactionUpdated?: (tx: TransactionRecord) => void,
 ): { status: RealtimeStatus; onlineCount: number } {
   const [status, setStatus] = useState<RealtimeStatus>('offline');
   const [onlineCount, setOnlineCount] = useState(0);
   const onTxRef = useRef(onTransaction);
   onTxRef.current = onTransaction;
+  const onTxUpdatedRef = useRef(onTransactionUpdated);
+  onTxUpdatedRef.current = onTransactionUpdated;
   const seenIdsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
@@ -142,6 +145,8 @@ export function useRealtimeTransactions(
               }
               onTxRef.current(msg.transaction);
             }
+          } else if (msg.type === 'transaction.updated' && msg.transaction) {
+            onTxUpdatedRef.current?.(msg.transaction);
           }
         } catch {
           // ignore malformed event

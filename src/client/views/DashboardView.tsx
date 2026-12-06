@@ -25,15 +25,31 @@ interface DashboardViewProps {
   refreshTrigger?: number;
 }
 
-export function StatusBadge({ status }: { status: string }) {
+export function StatusBadge({
+  status,
+  attemptNumber,
+  pendingLabel,
+}: {
+  status: string;
+  attemptNumber?: number;
+  pendingLabel?: string;
+}) {
   switch (status) {
     case 'success':
       return <span className="badge badge-success">Đã báo đơn</span>;
     case 'processed':
     case 'confirmed':
       return <span className="badge badge-success">Đã ghi sổ</span>;
-    case 'pending':
-      return <span className="badge badge-warning">Đang gửi lại</span>;
+    case 'pending': {
+      const label =
+        pendingLabel ||
+        (attemptNumber === 0
+          ? 'Đang gửi...'
+          : attemptNumber !== undefined && attemptNumber > 0
+            ? 'Đang chờ gửi lại'
+            : 'Đang chờ báo đơn');
+      return <span className="badge badge-warning">{label}</span>;
+    }
     case 'failed':
     case 'dead':
       return <span className="badge badge-danger">Gửi lỗi</span>;

@@ -346,7 +346,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
               >
                 <option value="">Mọi trạng thái</option>
                 <option value="success">Đã báo đơn</option>
-                <option value="pending">Đang chờ gửi lại</option>
+                <option value="pending">Đang chờ báo đơn</option>
                 <option value="failed">Gửi lỗi</option>
                 <option value="no_endpoint">Đã lưu sổ (chưa nối web)</option>
               </select>

@@ -74,9 +74,8 @@ import {
 } from './db';
 import {
   assertAllowedWebhookUrl,
-  dispatchWebhooksForTransaction,
-  executeDeliveryById,
   normalizeWebhookMethod,
+  retryTransactionDeliveries,
   sendTestWebhook,
 } from './dispatcher';
 import type { Env } from './env';
@@ -85,6 +84,7 @@ import { ingestWebhookJson } from './pipeline';
 import { renderVietQrPng } from './qr-png';
 import {
   broadcastRealtimePaymentLink,
+  broadcastRealtimeTransactionUpdate,
   revokeStaffRealtimeSockets,
   scheduleRealtimeWakeup,
   syncRealtimeAlarmFromDb,
@@ -2004,22 +2004,17 @@ async function executeMcpTool(
           if (!Number.isInteger(txId) || txId <= 0) return { result: toolErr('Thiếu transaction_id') };
           const detail = await getTransactionDetail(env.DB, txId);
           if (!detail) return { result: toolErr(`Giao dịch #${txId} không tồn tại`) };
-          const failed = (detail.deliveries || []).filter((d) => d.status !== 'success');
-          if (failed.length > 0) {
-            await Promise.allSettled(
-              failed.map(async (d) => {
-                await env.DB
-                  .prepare("UPDATE webhook_deliveries SET status = 'pending', attempt_number = 0 WHERE id = ?")
-                  .bind(d.id)
-                  .run();
-                await executeDeliveryById(env.DB, d.id, allowLocal);
-              }),
-            );
-          } else {
-            await dispatchWebhooksForTransaction(env.DB, detail, settings, allowLocal);
-          }
+          await retryTransactionDeliveries(env.DB, detail, settings, allowLocal);
           await syncRealtimeAlarmFromDb(env);
-          return { result: toolOk({ retried_transaction_id: txId, detail: await getTransactionDetail(env.DB, txId) }) };
+          const updatedDetail = await getTransactionDetail(env.DB, txId);
+          if (updatedDetail) {
+            await broadcastRealtimeTransactionUpdate(env, {
+              ...updatedDetail,
+              raw_data: null,
+              deliveries: [],
+            });
+          }
+          return { result: toolOk({ retried_transaction_id: txId, detail: updatedDetail }) };
         }
         return { result: toolErr('action phải là create, update, delete, test hoặc retry_transaction') };
       }

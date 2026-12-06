@@ -217,7 +217,7 @@ export function MailboxView({
                       <div className="mail-item-subject">{ev.subject || snippet(ev)}</div>
                       <div className="mail-item-snippet">{snippet(ev)}</div>
                       <div className="mail-item-meta">
-                        <StatusBadge status={ev.status} />
+                        <StatusBadge status={ev.status} pendingLabel="Đang xử lý" />
                         {ev.transaction_id ? <span className="badge badge-success mono">GD #{ev.transaction_id}</span> : null}
                       </div>
                     </button>
@@ -274,7 +274,7 @@ export function MailboxView({
                       </div>
                     </div>
                     <div className="mail-item-meta">
-                      <StatusBadge status={detail.status} />
+                      <StatusBadge status={detail.status} pendingLabel="Đang xử lý" />
                       {detail.transaction_id ? (
                         <button
                           type="button"

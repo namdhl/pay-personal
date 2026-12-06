@@ -61,6 +61,8 @@ import {
   listStaffCreditTransactions,
   listTransactions,
   listWebhooks,
+  mapDeliveryRow,
+  mapTransactionRow,
   markGeneratedAdminPasswordClaimed,
   pruneExpiredAuthArtifacts,
   recordLoginFailure,
@@ -74,6 +76,7 @@ import {
   revokeMcpOauthSession,
   revokeOtherAdminSessions,
   touchAdminSession,
+  TX_SUMMARY_COLUMNS,
   updateCustomAdminPassword,
   updateSettings,
   updateWebhook,
@@ -83,11 +86,11 @@ import {
 } from './db';
 import {
   assertAllowedWebhookUrl,
-  dispatchWebhooksForTransaction,
   executeDeliveryById,
   formatVietnamSqlDateTime,
   normalizeWebhookMethod,
   retryDueDeliveries,
+  retryTransactionDeliveries,
   sendTelegramTransactionAlert,
   sendTestWebhook,
 } from './dispatcher';
@@ -109,6 +112,7 @@ import { getMcpWidgetHtml, MCP_WIDGET_URIS } from '../shared/mcp-widgets';
 import { handleOauthRequest, validateOauthClientRedirectUri } from './oauth';
 import {
   broadcastRealtimePaymentLink,
+  broadcastRealtimeTransactionUpdate,
   revokeAdminRealtimeSockets,
   revokeStaffRealtimeSockets,
   scheduleRealtimeWakeup,
@@ -1931,22 +1935,17 @@ async function handleVisionVerifyReceipt(params: {
       const detail = await getTransactionDetail(env.DB, txId);
       if (!detail) return json({ error: 'Không tìm thấy giao dịch' }, 404);
       const settings = await getSettings(env.DB, env);
-      const existingFailed = (detail.deliveries || []).filter((d) => d.status !== 'success');
-      if (existingFailed.length > 0) {
-        await Promise.allSettled(
-          existingFailed.map(async (d) => {
-            await env.DB
-              .prepare("UPDATE webhook_deliveries SET status = 'pending', attempt_number = 0 WHERE id = ?")
-              .bind(d.id)
-              .run();
-            await executeDeliveryById(env.DB, d.id, allowLocal);
-          }),
-        );
-      } else {
-        await dispatchWebhooksForTransaction(env.DB, detail, settings, allowLocal);
-      }
+      await retryTransactionDeliveries(env.DB, detail, settings, allowLocal);
       await syncRealtimeAlarmFromDb(env);
-      return json({ ok: true, data: await getTransactionDetail(env.DB, txId) });
+      const updatedDetail = await getTransactionDetail(env.DB, txId);
+      if (updatedDetail) {
+        await broadcastRealtimeTransactionUpdate(env, {
+          ...updatedDetail,
+          raw_data: null,
+          deliveries: [],
+        });
+      }
+      return json({ ok: true, data: updatedDetail });
     }
   }
 
@@ -2045,13 +2044,38 @@ async function handleVisionVerifyReceipt(params: {
   const delivMatch = path.match(/^\/api\/deliveries\/(\d+)\/retry$/);
   if (method === 'POST' && delivMatch) {
     const delivId = Number(delivMatch[1]);
-    await env.DB
-      .prepare("UPDATE webhook_deliveries SET status = 'pending', attempt_number = 0 WHERE id = ?")
+    const existingRow = await env.DB
+      .prepare('SELECT * FROM webhook_deliveries WHERE id = ?')
       .bind(delivId)
+      .first<Record<string, unknown>>();
+    if (!existingRow) return json({ error: 'Không tìm thấy bản ghi gửi Webhook' }, 404);
+    const existingDelivery = mapDeliveryRow(existingRow);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    if (
+      existingDelivery.status === 'pending' &&
+      existingDelivery.attempt_number === 0 &&
+      existingDelivery.next_attempt_at > nowIso
+    ) {
+      return json({ data: existingDelivery });
+    }
+    const leaseIso = new Date(nowMs + 30_000).toISOString();
+    await env.DB
+      .prepare("UPDATE webhook_deliveries SET status = 'pending', attempt_number = 0, next_attempt_at = ? WHERE id = ?")
+      .bind(leaseIso, delivId)
       .run();
     const updated = await executeDeliveryById(env.DB, delivId, allowLocal);
     if (!updated) return json({ error: 'Không tìm thấy bản ghi gửi Webhook' }, 404);
     await syncRealtimeAlarmFromDb(env);
+    if (updated.transaction_id) {
+      const txRow = await env.DB
+        .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
+        .bind(updated.transaction_id)
+        .first<Record<string, unknown>>();
+      if (txRow) {
+        await broadcastRealtimeTransactionUpdate(env, { ...mapTransactionRow(txRow), deliveries: [] });
+      }
+    }
     return json({ data: updated });
   }
 
@@ -3045,7 +3069,15 @@ export default {
   async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     const allowLocal = env.ALLOW_LOCAL_WEBHOOKS === 'true';
     const work = Promise.all([
-      retryDueDeliveries(env.DB, allowLocal),
+      retryDueDeliveries(env.DB, allowLocal, async (txId) => {
+        const row = await env.DB
+          .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
+          .bind(txId)
+          .first<Record<string, unknown>>();
+        if (row) {
+          await broadcastRealtimeTransactionUpdate(env, { ...mapTransactionRow(row), deliveries: [] });
+        }
+      }),
       expireDuePaymentLinks(env.DB).then(async (expired) => {
         if (expired.length > 0) {
           await Promise.all(expired.map((link) => broadcastRealtimePaymentLink(env, link)));

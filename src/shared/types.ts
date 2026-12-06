@@ -370,7 +370,7 @@ export interface PublicPaymentLinkRealtimeSnapshot {
 }
 
 export interface RealtimeEventPayload {
-  type: 'connected' | 'transaction.created' | 'payment_link.updated' | 'pong';
+  type: 'connected' | 'transaction.created' | 'transaction.updated' | 'payment_link.updated' | 'pong';
   online?: number;
   recent?: TransactionRecord[];
   transaction?: TransactionRecord;

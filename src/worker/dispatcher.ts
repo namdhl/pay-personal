@@ -403,6 +403,7 @@ async function fetchWebhookWithSafeAppsScriptRedirect(
       const nextUrl = assertAllowedWebhookUrl(location, allowLocal);
       const nextHost = nextUrl.hostname.toLowerCase();
       if (nextHost === 'script.googleusercontent.com' || nextHost.endsWith('.googleusercontent.com')) {
+        await resp.body?.cancel().catch(() => {});
         return fetch(nextUrl.toString(), {
           method: 'GET',
           redirect: 'manual',
@@ -547,55 +548,113 @@ export async function dispatchWebhooksForTransaction(
   settings: AppSettings,
   allowLocal = false,
 ): Promise<number[]> {
-  if (settings.telegram_enabled && settings.telegram_bot_token && settings.telegram_chat_id) {
-    await sendTelegramTransactionAlert(settings, tx).catch((err) => {
-      console.error('[pay-personal] Telegram alert error:', err);
-    });
-  }
+  const telegramPromise =
+    settings.telegram_enabled && settings.telegram_bot_token && settings.telegram_chat_id
+      ? sendTelegramTransactionAlert(settings, tx).catch((err) => {
+          console.error('[pay-personal] Telegram alert error:', err);
+        })
+      : Promise.resolve();
 
-  const rules = await listWebhooks(db, true);
-  const nowIso = new Date().toISOString();
-  const createdIds: number[] = [];
+  const webhookWork = (async (): Promise<number[]> => {
+    const rules = await listWebhooks(db, true);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const leaseIso = new Date(nowMs + 30_000).toISOString();
+    const createdIds: number[] = [];
 
-  for (const rule of rules) {
-    const { matches, matchedCode } = matchWebhookRule(rule, tx);
-    if (!matches) continue;
-    const payloadJson = buildWebhookPayload(rule, tx, matchedCode);
-    const ins = await db
-      .prepare(
-        `INSERT INTO webhook_deliveries (
-          transaction_id, webhook_id, webhook_name, url, payload_json,
-          status, attempt_number, next_attempt_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
-      )
-      .bind(tx.id, rule.id, rule.name, rule.url, payloadJson, nowIso, nowIso)
-      .run();
-    createdIds.push(Number(ins.meta.last_row_id));
-  }
+    for (const rule of rules) {
+      const { matches, matchedCode } = matchWebhookRule(rule, tx);
+      if (!matches) continue;
+      const payloadJson = buildWebhookPayload(rule, tx, matchedCode);
+      const ins = await db
+        .prepare(
+          `INSERT INTO webhook_deliveries (
+            transaction_id, webhook_id, webhook_name, url, payload_json,
+            status, attempt_number, next_attempt_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+        )
+        .bind(tx.id, rule.id, rule.name, rule.url, payloadJson, leaseIso, nowIso)
+        .run();
+      createdIds.push(Number(ins.meta.last_row_id));
+    }
 
-  if (createdIds.length === 0) {
-    await db
-      .prepare("UPDATE transactions SET webhook_status = 'no_endpoint' WHERE id = ?")
-      .bind(tx.id)
-      .run();
-    return [];
-  }
+    if (createdIds.length === 0) {
+      await db
+        .prepare("UPDATE transactions SET webhook_status = 'no_endpoint' WHERE id = ?")
+        .bind(tx.id)
+        .run();
+      return [];
+    }
 
-  await Promise.allSettled(createdIds.map((id) => executeDeliveryById(db, id, allowLocal)));
-  return createdIds;
+    await Promise.allSettled(createdIds.map((id) => executeDeliveryById(db, id, allowLocal)));
+    await recomputeTransactionWebhookStatus(db, tx.id);
+    return createdIds;
+  })();
+
+  const [, webhookRes] = await Promise.allSettled([telegramPromise, webhookWork]);
+  if (webhookRes.status === 'rejected') throw webhookRes.reason;
+  return webhookRes.value;
 }
 
-export async function retryDueDeliveries(db: D1Database, allowLocal = false): Promise<number> {
+export async function retryTransactionDeliveries(
+  db: D1Database,
+  tx: TransactionRecord,
+  settings: AppSettings,
+  allowLocal = false,
+): Promise<void> {
+  const existingFailed = (tx.deliveries || []).filter((d) => d.status !== 'success');
+  if (existingFailed.length === 0) {
+    await dispatchWebhooksForTransaction(db, tx, settings, allowLocal);
+    return;
+  }
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const eligible = existingFailed.filter(
+    (d) => !(d.status === 'pending' && d.attempt_number === 0 && d.next_attempt_at > nowIso),
+  );
+  if (eligible.length === 0) {
+    return;
+  }
+
+  const leaseIso = new Date(nowMs + 30_000).toISOString();
+  await Promise.all(
+    eligible.map((d) =>
+      db
+        .prepare("UPDATE webhook_deliveries SET status = 'pending', attempt_number = 0, next_attempt_at = ? WHERE id = ?")
+        .bind(leaseIso, d.id)
+        .run(),
+    ),
+  );
+  await Promise.allSettled(eligible.map((d) => executeDeliveryById(db, d.id, allowLocal)));
+  await recomputeTransactionWebhookStatus(db, tx.id);
+}
+
+export async function retryDueDeliveries(
+  db: D1Database,
+  allowLocal = false,
+  onTransactionUpdated?: (txId: number) => Promise<void>,
+): Promise<number> {
   const nowIso = new Date().toISOString();
   const { results } = await db
     .prepare(
-      "SELECT id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at ASC LIMIT 25",
+      "SELECT id, transaction_id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at ASC LIMIT 25",
     )
     .bind(nowIso)
-    .all<{ id: number }>();
+    .all<{ id: number; transaction_id: number | null }>();
 
+  const updatedTxIds = new Set<number>();
   for (const row of results) {
-    await executeDeliveryById(db, Number(row.id), allowLocal);
+    const res = await executeDeliveryById(db, Number(row.id), allowLocal);
+    const txId = Number(res?.transaction_id ?? row.transaction_id ?? 0);
+    if (txId > 0) updatedTxIds.add(txId);
+  }
+  if (onTransactionUpdated) {
+    for (const txId of updatedTxIds) {
+      await onTransactionUpdated(txId).catch((err) => {
+        console.warn('[pay-personal] onTransactionUpdated callback error:', err instanceof Error ? err.message : err);
+      });
+    }
   }
   return results.length;
 }

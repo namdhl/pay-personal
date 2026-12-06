@@ -1806,7 +1806,7 @@ export function InboundView({
                         </div>
                       </div>
                       <div className="mobile-tx-right">
-                        <StatusBadge status={ev.status} />
+                        <StatusBadge status={ev.status} pendingLabel="Đang xử lý" />
                         {ev.transaction_id && (
                           <span className="badge badge-success mono">GD #{ev.transaction_id}</span>
                         )}
@@ -1863,7 +1863,7 @@ export function InboundView({
                             </div>
                           </td>
                           <td>
-                            <StatusBadge status={ev.status} />
+                            <StatusBadge status={ev.status} pendingLabel="Đang xử lý" />
                           </td>
                           <td style={{ fontSize: '12.5px', color: 'var(--ink-muted)' }}>
                             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>

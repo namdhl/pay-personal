@@ -695,7 +695,7 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                   [
                     ['', 'Tất cả'],
                     ['success', 'Thành công'],
-                    ['pending', 'Đang chờ thử lại'],
+                    ['pending', 'Đang chờ gửi'],
                     ['failed', 'Lỗi'],
                   ] as const
                 ).map(([val, label]) => (
@@ -743,6 +743,10 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                     const dt = formatShortDateTime(d.created_at);
                     const is2xx = d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
                     const isErr = d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
+                    const isPendingInit =
+                      d.response_code === null && !d.error_code && d.status === 'pending' && d.attempt_number === 0;
+                    const isInFlight =
+                      d.status === 'pending' && d.attempt_number === 0 && Date.now() - Date.parse(d.created_at) < 30_000;
                     const isRetrying = retryingDeliveryId === d.id;
 
                     return (
@@ -770,17 +774,19 @@ export function WebhooksView({ refreshTrigger = 0 }: { refreshTrigger?: number }
                         <td>
                           <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
                             <span className={`http-pill${is2xx ? ' is-2xx' : isErr ? ' is-err' : ''}`}>
-                              {d.response_code !== null ? `HTTP ${d.response_code}` : d.error_code || 'LỖI'}
+                              {d.response_code !== null
+                                ? `HTTP ${d.response_code}`
+                                : d.error_code || (isPendingInit ? 'Đang gửi...' : 'LỖI')}
                             </span>
                             <span className="http-pill">{d.response_time_ms ?? 0} ms</span>
                           </div>
                         </td>
                         <td className="mono">#{d.attempt_number}</td>
                         <td>
-                          <StatusBadge status={d.status} />
+                          <StatusBadge status={d.status} attemptNumber={d.attempt_number} />
                         </td>
                         <td className="align-right">
-                          {d.status !== 'success' && (
+                          {d.status !== 'success' && !isInFlight && (
                             <button
                               type="button"
                               className="btn btn-sm"

@@ -389,7 +389,17 @@ function WorkspaceShell() {
     [notify],
   );
 
-  const { status: realtimeStatus } = useRealtimeTransactions(authenticated, handleRealtimeTx);
+  const handleRealtimeTxUpdated = useCallback((_tx: TransactionRecord) => {
+    setRefreshTick((n) => n + 1);
+    setLastSyncClock(formatClock(new Date()));
+  }, []);
+
+  const { status: realtimeStatus } = useRealtimeTransactions(
+    authenticated,
+    handleRealtimeTx,
+    undefined,
+    handleRealtimeTxUpdated,
+  );
 
   useEffect(() => {
     const onHash = () => {
@@ -926,6 +936,7 @@ function WorkspaceShell() {
 
       <TransactionDetailDrawer
         transactionId={inspectTxId}
+        refreshTrigger={refreshTick}
         onClose={() => setInspectTxId(null)}
         onNavigate={navigate}
         onPrintTransaction={openPrintForTransaction}

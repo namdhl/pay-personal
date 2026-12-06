@@ -19,7 +19,7 @@ import {
   type OpenApiKeyFilterConfig,
   type OpenApiScope,
 } from '../shared/open-api';
-import { expireDuePaymentLinks, getNextScheduledWorkEpochMs } from './db';
+import { expireDuePaymentLinks, getNextScheduledWorkEpochMs, mapTransactionRow, TX_SUMMARY_COLUMNS } from './db';
 import { retryDueDeliveries } from './dispatcher';
 import type { Env } from './env';
 
@@ -669,6 +669,35 @@ export class RealtimeHub extends DurableObject<Env> {
     return delivered;
   }
 
+  async broadcastTransactionUpdate(tx: TransactionRecord): Promise<number> {
+    const nowIso = new Date().toISOString();
+    if (this.ctx.storage?.sql) {
+      const rows = this.ctx.storage.sql
+        .exec<{ id: number; payload: string }>('SELECT id, payload FROM recent_events ORDER BY id DESC')
+        .toArray();
+      const serialized = JSON.stringify(tx);
+      for (const r of rows) {
+        try {
+          const parsed = JSON.parse(r.payload) as { id?: unknown };
+          if (Number(parsed?.id) === tx.id) {
+            this.ctx.storage.sql.exec('UPDATE recent_events SET payload = ? WHERE id = ?', serialized, r.id);
+          }
+        } catch {
+          // ignore corrupted row
+        }
+      }
+    }
+
+    const { adminSockets } = this.partitionSockets();
+    const adminPayload = JSON.stringify({
+      type: 'transaction.updated',
+      transaction: tx,
+      timestamp: nowIso,
+    } satisfies RealtimeEventPayload);
+
+    return this.sendToSockets(adminSockets, adminPayload);
+  }
+
   async broadcastPaymentLinkUpdate(link: PaymentLinkRecord): Promise<number> {
     const slug = link.slug.trim().toLowerCase();
     const nowIso = new Date().toISOString();
@@ -798,7 +827,15 @@ export class RealtimeHub extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const allowLocal = this.env.ALLOW_LOCAL_WEBHOOKS === 'true';
     const [, expiredLinks] = await Promise.all([
-      retryDueDeliveries(this.env.DB, allowLocal),
+      retryDueDeliveries(this.env.DB, allowLocal, async (txId) => {
+        const row = await this.env.DB
+          .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
+          .bind(txId)
+          .first<Record<string, unknown>>();
+        if (row) {
+          await this.broadcastTransactionUpdate({ ...mapTransactionRow(row), deliveries: [] });
+        }
+      }),
       expireDuePaymentLinks(this.env.DB),
     ]);
     if (expiredLinks.length > 0) {
@@ -906,6 +943,23 @@ export async function broadcastRealtimeTransaction(
     await stub.broadcastTransaction(tx, staffAllowedBanks, staffViewerEnabled);
   } catch (err) {
     console.warn('[pay-personal] Realtime broadcast error:', err instanceof Error ? err.message : err);
+  }
+}
+
+export async function broadcastRealtimeTransactionUpdate(
+  env: Env,
+  tx: TransactionRecord,
+): Promise<void> {
+  if (!env.REALTIME_HUB) return;
+  try {
+    const stub = env.REALTIME_HUB.getByName('default') as unknown as {
+      broadcastTransactionUpdate?: (t: TransactionRecord) => Promise<number | void>;
+    };
+    if (typeof stub.broadcastTransactionUpdate === 'function') {
+      await stub.broadcastTransactionUpdate(tx);
+    }
+  } catch (err) {
+    console.warn('[pay-personal] Realtime update broadcast error:', err instanceof Error ? err.message : err);
   }
 }
 

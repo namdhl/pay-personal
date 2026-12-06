@@ -32,6 +32,7 @@ import {
 import {
   broadcastRealtimePaymentLink,
   broadcastRealtimeTransaction,
+  broadcastRealtimeTransactionUpdate,
   syncRealtimeAlarmFromDb,
 } from './realtime';
 import { dispatchTransactionWebPush } from './web-push';
@@ -395,13 +396,37 @@ async function commitParsedTransaction(params: {
       waitUntil(pushPromise);
       waitUntil(linkBroadcastPromise);
       const fastTx: TransactionRecord = { ...createdTx, deliveries: [] };
+      const initialBroadcastPromise = broadcastRealtimeTransaction(
+        env,
+        fastTx,
+        settings.staff_allowed_banks,
+        settings.staff_viewer_enabled,
+      );
+      waitUntil(initialBroadcastPromise);
       waitUntil(
-        broadcastRealtimeTransaction(
-          env,
-          fastTx,
-          settings.staff_allowed_banks,
-          settings.staff_viewer_enabled,
-        ),
+        (async () => {
+          try {
+            await dispatchAndSchedule;
+          } catch (err) {
+            console.error('[pay-personal] Async webhook dispatch error:', err);
+          }
+          await initialBroadcastPromise;
+          try {
+            const updatedRow = await db
+              .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions WHERE id = ?`)
+              .bind(txId)
+              .first<Record<string, unknown>>();
+            if (updatedRow) {
+              const updatedTx: TransactionRecord = { ...mapTransactionRow(updatedRow), deliveries: [] };
+              await broadcastRealtimeTransactionUpdate(env, updatedTx);
+            }
+          } catch (err) {
+            console.warn(
+              '[pay-personal] Post-dispatch realtime update error:',
+              err instanceof Error ? err.message : err,
+            );
+          }
+        })(),
       );
       return {
         status: 'processed',

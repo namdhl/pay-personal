@@ -11,6 +11,7 @@ import { BankBadge, formatShortDateTime, StatusBadge } from '../views/DashboardV
 
 interface TransactionDetailDrawerProps {
   transactionId: number | null;
+  refreshTrigger?: number;
   onClose: () => void;
   onChanged: () => void;
   onNavigate?: (tab: string) => void;
@@ -32,12 +33,14 @@ function formatPrettyPayload(raw: string | null): string {
 
 export function TransactionDetailDrawer({
   transactionId,
+  refreshTrigger = 0,
   onClose,
   onChanged,
   onNavigate,
   onPrintTransaction,
 }: TransactionDetailDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const prevTxIdRef = useRef<number | null>(null);
   const [tx, setTx] = useState<TransactionRecord | null>(null);
   const [loading, setLoading] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -51,17 +54,33 @@ export function TransactionDetailDrawer({
     if (!dlg) return;
     if (transactionId !== null) {
       if (!dlg.open) dlg.showModal();
-      setLoading(true);
+      const isNewTx = prevTxIdRef.current !== transactionId;
+      prevTxIdRef.current = transactionId;
+      if (isNewTx) setLoading(true);
+      let cancelled = false;
       void api
         .getTransaction(transactionId)
-        .then((res) => setTx(res.data))
-        .catch((err) => notify(err instanceof Error ? err.message : 'Lỗi tải chi tiết giao dịch', 'error'))
-        .finally(() => setLoading(false));
-    } else if (dlg.open) {
-      dlg.close();
+        .then((res) => {
+          if (!cancelled) setTx(res.data);
+        })
+        .catch((err) => {
+          if (!cancelled && isNewTx) {
+            notify(err instanceof Error ? err.message : 'Lỗi tải chi tiết giao dịch', 'error');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    } else {
+      prevTxIdRef.current = null;
+      if (dlg.open) dlg.close();
       setTx(null);
+      setLoading(false);
     }
-  }, [transactionId, notify]);
+  }, [transactionId, refreshTrigger, notify]);
 
   const handleRetry = async () => {
     if (!tx) return;
@@ -96,6 +115,11 @@ export function TransactionDetailDrawer({
   const dt = tx ? formatShortDateTime(tx.transaction_date) : null;
   const createdDt = tx ? formatShortDateTime(tx.created_at) : null;
   const prettyRaw = useMemo(() => formatPrettyPayload(tx?.raw_data || null), [tx?.raw_data]);
+  const hasInFlightDelivery = Boolean(
+    tx?.deliveries?.some(
+      (d) => d.status === 'pending' && d.attempt_number === 0 && Date.now() - Date.parse(d.created_at) < 30_000,
+    ),
+  );
 
   return (
     <dialog
@@ -282,7 +306,8 @@ export function TransactionDetailDrawer({
                     type="button"
                     className="btn btn-sm"
                     onClick={() => void handleRetry()}
-                    disabled={retrying}
+                    disabled={retrying || hasInFlightDelivery}
+                    title={hasInFlightDelivery ? 'Hệ thống đang gửi báo đơn lần đầu...' : undefined}
                   >
                     <RotateCw size={13} className={retrying ? 'spin-icon' : ''} aria-hidden="true" />
                     <span>{retrying ? 'Đang gửi lại...' : 'Gửi báo đơn lại'}</span>
@@ -326,13 +351,19 @@ export function TransactionDetailDrawer({
                     {tx.deliveries.map((d) => {
                       const is2xx = d.response_code !== null && d.response_code >= 200 && d.response_code < 300;
                       const isErr = d.status === 'failed' || d.status === 'dead' || (d.response_code !== null && d.response_code >= 400);
+                      const isPendingInit =
+                        d.response_code === null &&
+                        !d.error_code &&
+                        !d.error_message &&
+                        d.status === 'pending' &&
+                        d.attempt_number === 0;
                       const attemptDt = formatShortDateTime(d.last_attempt_at || d.created_at);
 
                       return (
                         <div key={d.id} className="timeline-item">
                           <div className="timeline-head">
                             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              <StatusBadge status={d.status} />
+                              <StatusBadge status={d.status} attemptNumber={d.attempt_number} />
                               <strong style={{ fontSize: '13.5px' }}>{d.webhook_name}</strong>
                             </div>
 
@@ -342,7 +373,9 @@ export function TransactionDetailDrawer({
                                   ? is2xx
                                     ? `Thành công (${d.response_code})`
                                     : `Mã lỗi ${d.response_code}`
-                                  : 'Lỗi mạng'}
+                                  : isPendingInit
+                                    ? 'Đang gửi...'
+                                    : 'Lỗi mạng'}
                               </span>
                               <span className="http-pill">{d.response_time_ms ?? 0} ms</span>
                               <span className="http-pill">Lần #{d.attempt_number}</span>

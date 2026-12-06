@@ -470,7 +470,7 @@ export function PaymentLinksView({
                         </div>
                       </td>
                       <td>
-                        <StatusBadge status={lk.status} />
+                        <StatusBadge status={lk.status} pendingLabel="Chờ thanh toán" />
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
