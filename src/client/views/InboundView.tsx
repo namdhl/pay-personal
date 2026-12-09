@@ -21,6 +21,7 @@ import {
   Save,
   ZoomIn,
   X,
+  Bug,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -33,6 +34,7 @@ import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { ReceiptVisionChecker } from '../components/ReceiptVisionChecker';
 import { CopyButton, CopyChip, useToast } from '../components/Toast';
+import { openBugReport } from '../error-tracker';
 import { BankBadge, formatShortDateTime, isTrustedGoogleConfirmUrl, StatusBadge } from './DashboardView';
 
 interface SimulateResultPayload {
@@ -1825,6 +1827,27 @@ export function InboundView({
                             Đọc thư
                           </button>
                         ) : null}
+                        {!ev.transaction_id &&
+                          ev.status !== 'forward_confirmation' &&
+                          ev.status !== 'duplicate' && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                openBugReport({
+                                  category: 'parser_mismatch',
+                                  title: `Không tách được tin từ ${ev.sender || ev.channel}`,
+                                  sourceChannel: ev.channel,
+                                  sender: ev.sender || '',
+                                  sampleText: ev.payload_json || ev.preview || '',
+                                  parsedSummary: `status=${ev.status}; reason=${friendlyEventExplanation(ev)}`,
+                                })
+                              }
+                            >
+                              <Bug size={13} aria-hidden="true" />
+                              <span>Báo mẫu tin lỗi</span>
+                            </button>
+                          )}
                       </div>
                     </div>
                   );
@@ -1887,6 +1910,27 @@ export function InboundView({
                                   Đọc thư
                                 </button>
                               ) : null}
+                              {!ev.transaction_id &&
+                                ev.status !== 'forward_confirmation' &&
+                                ev.status !== 'duplicate' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    onClick={() =>
+                                      openBugReport({
+                                        category: 'parser_mismatch',
+                                        title: `Không tách được tin từ ${ev.sender || ev.channel}`,
+                                        sourceChannel: ev.channel,
+                                        sender: ev.sender || '',
+                                        sampleText: ev.payload_json || ev.preview || '',
+                                        parsedSummary: `status=${ev.status}; reason=${friendlyEventExplanation(ev)}`,
+                                      })
+                                    }
+                                  >
+                                    <Bug size={13} aria-hidden="true" />
+                                    <span>Báo mẫu tin lỗi</span>
+                                  </button>
+                                )}
                             </div>
                           </td>
                         </tr>

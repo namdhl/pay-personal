@@ -22,6 +22,7 @@ import type {
   PublicPaymentCheckout,
   ReceiptVerificationResult,
   ScannedMenuResult,
+  SystemDiagnosticsSnapshot,
   SystemVersionStatus,
   TransactionRecord,
   UpdateTransactionInput,
@@ -34,6 +35,7 @@ import type {
 } from '../shared/types';
 
 import type { OpenApiKeyRecord, OpenApiKeysMeta, OpenApiScope } from '../shared/open-api';
+import { recordClientError } from './error-tracker';
 
 export type {
   AdminAuthMethod,
@@ -61,16 +63,29 @@ export function setOnUnauthorized(cb: (() => void) | null) {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: 'same-origin',
-    ...init,
-    headers: {
-      ...(init?.body && !(init.body instanceof ArrayBuffer) && !(init.body instanceof Blob)
-        ? { 'Content-Type': 'application/json' }
-        : {}),
-      ...(init?.headers || {}),
-    },
-  });
+  const isDiagnostics = path.startsWith('/api/system/diagnostics');
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      credentials: 'same-origin',
+      ...init,
+      headers: {
+        ...(init?.body && !(init.body instanceof ArrayBuffer) && !(init.body instanceof Blob)
+          ? { 'Content-Type': 'application/json' }
+          : {}),
+        ...(init?.headers || {}),
+      },
+    });
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError') && !isDiagnostics) {
+      recordClientError({
+        kind: 'network',
+        source: path,
+        message: err instanceof Error ? err.message : 'Network request failed',
+      });
+    }
+    throw err;
+  }
 
   if (res.status === 401 && !path.startsWith('/api/auth/')) {
     onUnauthorizedCallback?.();
@@ -79,7 +94,16 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Lỗi HTTP ${res.status}`);
+    const errMsg = (data as { error?: string }).error || `Lỗi HTTP ${res.status}`;
+    if (res.status >= 500 && !isDiagnostics) {
+      recordClientError({
+        kind: 'api_5xx',
+        status: res.status,
+        source: path,
+        message: errMsg,
+      });
+    }
+    throw new Error(errMsg);
   }
   return data as T;
 }
@@ -612,6 +636,14 @@ export const api = {
     requestJson<{ data: SystemVersionStatus }>(
       force ? '/api/system/version?force=1' : '/api/system/version',
     ),
+
+  getSystemDiagnostics: () =>
+    requestJson<{ data: SystemDiagnosticsSnapshot }>('/api/system/diagnostics', {
+      cache: 'no-store',
+      signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(2500)
+        : undefined,
+    }),
 
   getParserConfig: () =>
     requestJson<{

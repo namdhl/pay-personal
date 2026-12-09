@@ -26,8 +26,10 @@ import {
   WifiOff,
   Sparkles,
   FlaskConical,
+  Bug,
 } from 'lucide-react';
 import type {
+  BugReportInitialContext,
   CounterOrderDraft,
   EdgeCapabilities,
   SystemVersionStatus,
@@ -38,9 +40,16 @@ import { formatVND } from '../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../shared/vn-speech';
 import { api, setOnUnauthorized, type AdminAuthMethod, type AdminPasswordSource } from './api';
 import { playTingTingSound, speakVietnamese, unlockAudioEngine } from './audio';
+import { BugReportModal } from './components/BugReportModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './components/Toast';
 import { TransactionDetailDrawer } from './components/TransactionDetailDrawer';
 import { UpdateModal } from './components/UpdateModal';
+import {
+  installGlobalErrorListeners,
+  OPEN_BUG_REPORT_EVENT,
+  openBugReport,
+} from './error-tracker';
 import {
   loadVoicePrefs,
   saveVoicePrefs,
@@ -228,6 +237,8 @@ function WorkspaceShell() {
   const [showIosInstallHint, setShowIosInstallHint] = useState(false);
   const [versionStatus, setVersionStatus] = useState<SystemVersionStatus | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [bugModalOpen, setBugModalOpen] = useState(false);
+  const [bugInitialContext, setBugInitialContext] = useState<BugReportInitialContext | null>(null);
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [dismissedUpdateVer, setDismissedUpdateVer] = useState<string>(() => {
     try {
@@ -317,6 +328,20 @@ function WorkspaceShell() {
     void checkSession();
     return () => setOnUnauthorized(null);
   }, [checkSession]);
+
+  useEffect(() => {
+    const cleanupListeners = installGlobalErrorListeners();
+    const onOpenBugReport = (e: Event) => {
+      const detail = (e as CustomEvent<BugReportInitialContext>).detail || null;
+      setBugInitialContext(detail);
+      setBugModalOpen(true);
+    };
+    window.addEventListener(OPEN_BUG_REPORT_EVENT, onOpenBugReport);
+    return () => {
+      cleanupListeners();
+      window.removeEventListener(OPEN_BUG_REPORT_EVENT, onOpenBugReport);
+    };
+  }, []);
 
   const checkForUpdates = useCallback(
     async (force = false) => {
@@ -663,6 +688,15 @@ function WorkspaceShell() {
           <button
             type="button"
             className="nav-btn"
+            onClick={() => openBugReport({ activeTab: tab })}
+            title="Báo lỗi phần mềm, lỗi tách tin ngân hàng hoặc góp ý tính năng"
+          >
+            <Bug size={15} strokeWidth={1.85} aria-hidden="true" />
+            <span>Báo lỗi / Góp ý</span>
+          </button>
+          <button
+            type="button"
+            className="nav-btn"
             onClick={() => setUpdateModalOpen(true)}
             title="Kiểm tra cập nhật phiên bản mới từ GitHub"
             style={{ justifyContent: 'space-between' }}
@@ -777,7 +811,8 @@ function WorkspaceShell() {
         )}
 
         <main id="main-workspace" className="page-container" tabIndex={-1}>
-          <Suspense fallback={<RouteFallback />}>
+          <ErrorBoundary activeTab={tab}>
+            <Suspense fallback={<RouteFallback />}>
             {tab === 'dashboard' && (
               <DashboardView
                 refreshTrigger={refreshTick}
@@ -895,7 +930,8 @@ function WorkspaceShell() {
                 onNavigate={navigate}
               />
             )}
-          </Suspense>
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 
@@ -972,6 +1008,15 @@ function WorkspaceShell() {
         onClose={() => setUpdateModalOpen(false)}
         onCheckNow={() => void checkForUpdates(true)}
         onDismissVersion={handleDismissUpdateVersion}
+      />
+      <BugReportModal
+        open={bugModalOpen}
+        initialContext={bugInitialContext}
+        activeTab={tab}
+        upstreamRepo={versionStatus?.upstream_repo}
+        realtimeStatus={realtimeStatus}
+        isOnline={pwa.isOnline}
+        onClose={() => setBugModalOpen(false)}
       />
     </div>
   );

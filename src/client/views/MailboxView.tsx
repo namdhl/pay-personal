@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Mail, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, Bug, Mail, RefreshCw, Search } from 'lucide-react';
 import type { StoredMail } from '../../shared/mail';
 import type { InboundEventRecord } from '../../shared/types';
 import { api } from '../api';
 import { CopyButton, CopyChip } from '../components/Toast';
+import { openBugReport } from '../error-tracker';
 import { formatShortDateTime, isTrustedGoogleConfirmUrl, StatusBadge } from './DashboardView';
 
 function snippet(ev: InboundEventRecord): string {
@@ -282,6 +283,24 @@ export function MailboxView({
                           onClick={() => onInspectTransaction(detail.transaction_id as number)}
                         >
                           Xem giao dịch #{detail.transaction_id}
+                        </button>
+                      ) : detail.status !== 'forward_confirmation' && detail.status !== 'duplicate' ? (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() =>
+                            openBugReport({
+                              category: 'parser_mismatch',
+                              title: `Không tách được email ngân hàng từ ${from}`,
+                              sourceChannel: 'email',
+                              sender: from,
+                              sampleText: `Subject: ${subject}\n\n${bodyText}`,
+                              parsedSummary: detail.error_message || `status=${detail.status}`,
+                            })
+                          }
+                        >
+                          <Bug size={13} aria-hidden="true" />
+                          <span>Báo mẫu tin lỗi</span>
                         </button>
                       ) : null}
                     </div>

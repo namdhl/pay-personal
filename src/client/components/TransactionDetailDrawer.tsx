@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check } from 'lucide-react';
+import { X, RotateCw, Trash2, Clock, FileCode2, Send, ArrowRight, Printer, Volume2, Pencil, Check, Bug } from 'lucide-react';
 import { VIETQR_BANKS } from '../../shared/banks';
 import type { TransactionDirection, TransactionRecord } from '../../shared/types';
 import { formatVND } from '../../shared/vietqr';
 import { buildTransactionTtsPrompt } from '../../shared/vn-speech';
 import { api } from '../api';
 import { speakVietnamese, unlockAudioEngine } from '../audio';
+import { openBugReport } from '../error-tracker';
 import { loadVoicePrefs } from '../realtime';
 import { CopyButton, CopyChip, useToast } from './Toast';
 import { BankBadge, formatShortDateTime, StatusBadge } from '../views/DashboardView';
@@ -854,14 +855,44 @@ export function TransactionDetailDrawer({
               {tx && (
                 <div style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   {!confirmDelete && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => beginEdit(tx)}
-                    >
-                      <Pencil size={14} aria-hidden="true" />
-                      <span>Sửa giao dịch</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => beginEdit(tx)}
+                      >
+                        <Pencil size={14} aria-hidden="true" />
+                        <span>Sửa giao dịch</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          openBugReport({
+                            category: 'parser_mismatch',
+                            title: `Giao dịch ${tx.bank_code} tách sai thông tin`,
+                            sourceChannel: tx.source,
+                            sender: tx.bank_name,
+                            sampleText: tx.raw_data || tx.description || '',
+                            parsedSummary: JSON.stringify(
+                              {
+                                bank_code: tx.bank_code,
+                                transaction_type: tx.transaction_type,
+                                amount: tx.amount,
+                                order_id: tx.order_id,
+                                reference_code: tx.reference_code,
+                                account_number: tx.account_number,
+                              },
+                              null,
+                              2,
+                            ),
+                          })
+                        }
+                      >
+                        <Bug size={14} aria-hidden="true" />
+                        <span>Báo tách sai</span>
+                      </button>
+                    </>
                   )}
                   {!confirmDelete ? (
                     <button

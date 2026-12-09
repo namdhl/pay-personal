@@ -12,6 +12,7 @@ import type {
   ParsedTransactionResult,
   PublicLegalInfo,
   QrStudioTemplate,
+  SystemDiagnosticsSnapshot,
   TransactionRecord,
   UniversalParserConfig,
   UniversalParserRule,
@@ -70,6 +71,7 @@ import {
   getUniversalParserConfig,
   getWebhookById,
   invalidateBankAccountsCache,
+  isFtsAvailable,
   listActiveAdminSessions,
   listBankAccounts,
   listDeliveries,
@@ -164,6 +166,7 @@ import {
   validatePushSubscriptionInput,
 } from './web-push';
 import { matchesImageMagicBytes, scanMenuImageWithVision, verifyTransferReceiptImage, VisionInputError } from './vision';
+import { APP_VERSION, normalizeUpstreamRepo } from '../shared/version';
 import { checkSystemVersion } from './updater';
 import { isTxVisibleToKey, matchesIfNoneMatch } from '../shared/open-api';
 import {
@@ -1848,6 +1851,47 @@ async function handleVisionVerifyReceipt(params: {
     }
     const status = await checkSystemVersion({ env, force, ctx });
     return json({ data: status });
+  }
+
+  if (method === 'GET' && path === '/api/system/diagnostics') {
+    const [settings, parserCfg, accounts] = await Promise.all([
+      getSettings(env.DB, env),
+      getUniversalParserConfig(env.DB),
+      listBankAccounts(env.DB),
+    ]);
+    const cutoff24h = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const [whRes, failDelivRes, skipInbRes] = await env.DB.batch([
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM webhooks WHERE is_active = 1'),
+      env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM webhook_deliveries WHERE status IN ('pending', 'dead') AND created_at >= ?",
+      ).bind(cutoff24h),
+      env.DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM inbound_events WHERE status = 'skipped' AND received_at >= ?",
+      ).bind(cutoff24h),
+    ]);
+    const countOf = (r: { results?: unknown[] }) =>
+      Number(((r.results?.[0] as { cnt?: number } | undefined)?.cnt) || 0);
+    const snapshot: SystemDiagnosticsSnapshot = {
+      app_version: APP_VERSION,
+      upstream_repo: normalizeUpstreamRepo(env.UPSTREAM_REPO),
+      generated_at: new Date().toISOString(),
+      fts5_active: isFtsAvailable(env.DB),
+      strict_email_whitelist: settings.strict_email_whitelist,
+      allowed_senders_count: settings.allowed_email_senders.length,
+      ai_provider: settings.ai_provider,
+      ai_fallback_enabled: settings.ai_fallback_enabled,
+      universal_builtin_fallback: parserCfg.builtin_fallback_enabled,
+      universal_active_rules_count: parserCfg.rules.filter((r) => r.enabled).length,
+      universal_total_rules_count: parserCfg.rules.length,
+      bank_accounts_count: accounts.length,
+      active_webhooks_count: countOf(whRes),
+      failed_deliveries_24h: countOf(failDelivRes),
+      skipped_inbound_24h: countOf(skipInbRes),
+      mcp_enabled: settings.mcp_enabled,
+      staff_viewer_enabled: settings.staff_viewer_enabled,
+      edge_capabilities: getEdgeCapabilities(env),
+    };
+    return json({ data: snapshot });
   }
 
   if (method === 'POST' && path === '/api/vision/verify-receipt') {
