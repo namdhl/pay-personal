@@ -269,9 +269,9 @@ function escapeRegexLiteral(raw: string): string {
 
 const TEMPLATE_TOKENS: Record<string, string> = {
   amount:
-    '(?<amount>[+-]?\\s*[0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[+-]?\\s*[0-9]{1,15}(?:[.,][0-9]{1,2})?)',
+    '(?<amount>[+-]?\\s*[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[+-]?\\s*[0-9]{1,15}(?:[.,][0-9]{1,2})?)',
   balance:
-    '(?<balance>[0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]{1,15}(?:[.,][0-9]{1,2})?)',
+    '(?<balance>[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]{1,15}(?:[.,][0-9]{1,2})?)',
   account: '(?<account>[0-9xX*]{4,24})',
   transactionId: '(?<transactionId>[A-Za-z0-9_.-]{4,48})',
   orderId: '(?<orderId>[A-Za-z0-9_-]{3,40})',
@@ -348,7 +348,7 @@ export function compileTemplateToRegex(template: string): { ok: boolean; pattern
 function builderKindPattern(kind: BuilderFieldExtractor['kind']): string {
   switch (kind) {
     case 'amount':
-      return '([+-]?\\s*[0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[+-]?\\s*[0-9]{1,15}(?:[.,][0-9]{1,2})?)';
+      return '([+-]?\\s*[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[+-]?\\s*[0-9]{1,15}(?:[.,][0-9]{1,2})?)';
     case 'digits':
       return '([0-9xX*]{4,24})';
     case 'token':
@@ -374,7 +374,11 @@ export function compileBuilderPreviewRegex(extractors: BuilderFieldExtractor[]):
     .map((ext) => {
       const pre = ext.prefix ? escapeRegexLiteral(ext.prefix).replace(/\\?\s+/g, '\\s*') + '\\s*' : '';
       const val = `(?<${ext.field}>${builderKindPattern(ext.kind).slice(1)}`;
-      const suf = ext.suffix ? '\\s*' + escapeRegexLiteral(ext.suffix).replace(/\\?\s+/g, '\\s*') : '';
+      const suf = ext.suffix
+        ? '\\s*' + escapeRegexLiteral(ext.suffix).replace(/\\?\s+/g, '\\s*')
+        : ext.kind === 'line'
+          ? '$'
+          : '';
       return `${pre}${val}${suf}`;
     })
     .join('[\\s\\S]{0,120}?');
@@ -789,7 +793,9 @@ function extractViaBuilderFields(
     const pre = ext.prefix ? escapeRegexLiteral(ext.prefix).replace(/\\?\s+/g, '\\s*') + '\\s*' : '';
     const suf = ext.suffix
       ? '\\s*' + escapeRegexLiteral(ext.suffix).replace(/\\?\s+/g, '\\s*')
-      : '';
+      : ext.kind === 'line'
+        ? '$'
+        : '';
     const rawRe = `${pre}${builderKindPattern(ext.kind)}${suf}`;
     const compiled = getOrCompileSafeRegex(rawRe, flags);
     if (!compiled.re) continue;

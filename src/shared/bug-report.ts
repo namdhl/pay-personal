@@ -21,30 +21,21 @@ const CATEGORY_META: Record<
   feedback: { prefix: '[Góp ý]', labels: 'enhancement', labelVi: 'Góp ý / Khác' },
 };
 
-const NAME_STOP_WORDS = new Set([
+const UNCONDITIONAL_STOP_WORDS = new Set([
   'CHUYEN',
-  'TIEN',
   'CK',
-  'THANH',
-  'TOAN',
-  'DON',
-  'HANG',
   'MUA',
-  'BAN',
   'NAP',
   'RUT',
   'GD',
   'ND',
   'SD',
+  'SDC',
   'TK',
   'STK',
-  'SO',
   'VND',
   'USD',
-  'LUC',
-  'TAI',
   'TOI',
-  'TU',
   'SDT',
   'TEL',
   'DT',
@@ -53,7 +44,27 @@ const NAME_STOP_WORDS = new Set([
   'MA',
   'REF',
   'CT',
+  'TT',
+  'KL',
+  'QR',
 ]);
+
+function isNameBoundaryToken(tokens: string[], idx: number): boolean {
+  const tok = tokens[idx];
+  if (UNCONDITIONAL_STOP_WORDS.has(tok)) return true;
+  const next = tokens[idx + 1];
+  if (tok === 'THANH' && next === 'TOAN') return true;
+  if (tok === 'DON' && next === 'HANG') return true;
+  if (
+    tok === 'SO' &&
+    (next === 'DU' || next === 'GD' || next === 'TK' || next === 'TIEN' || next === 'HD' || next === 'LUONG')
+  ) {
+    return true;
+  }
+  if ((tok === 'NHAN' || tok === 'NOP' || tok === 'TRU' || tok === 'CONG') && next === 'TIEN') return true;
+  if (tok === 'TIEN' && (next === 'MAT' || next === 'VAO' || next === 'RA' || next === 'CHUYEN')) return true;
+  return false;
+}
 
 /** Replaces digits while preserving `.`, `,` grouping, spaces, and 1-2 digit decimal tails. */
 function syntheticFormattedNumber(numStr: string, patternDigits = '1234500000000000'): string {
@@ -130,21 +141,25 @@ export function redactSensitiveText(raw: string, opts?: RedactOptions): string {
   );
 
   // Stage B: Structure-preserving financial PII redaction
-  // 1. Balances (Số dư / SD — also match compact push format like "20.000VNDSD: 83.049")
+  // 1. Balances (Số dư / SD / SDC — also match compact push format like "20.000VNDSD: 83.049" or "SDC:18,450,000VND")
   text = text.replace(
-    /((?:^|[^A-Za-z]|(?<=VND))(?:S[oố]\s+d[uư](?:\s+cu[oố]i|\s+m[oớ]i|\s+hi[eệ]n\s+t[aạ]i|\s+kh[aả]\s+d[uụ]ng)?|So\s+du(?:\s+cuoi|\s+moi|\s+hien\s+tai|\s+kha\s+dung)?|SD(?:\s+KHA\s+DUNG|\s+KH[AẢ]\s+D[UỤ]NG)?)\s*(?:l[aà]\s*)?:?\s*)([+-]?\s*(?:[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]{4,15}(?:[.,][0-9]{1,2})?))/giu,
+    /((?:^|[^A-Za-z]|(?<=VND))(?:S[oố]\s+d[uư](?:\s+cu[oố]i|\s+m[oớ]i|\s+hi[eệ]n\s+t[aạ]i|\s+kh[aả]\s+d[uụ]ng)?|So\s+du(?:\s+cuoi|\s+moi|\s+hien\s+tai|\s+kha\s+dung)?|SD(?:C|\s+KHA\s+DUNG|\s+KH[AẢ]\s+D[UỤ]NG)?)\s*(?:l[aà]\s*)?:?\s*)([+-]?\s*(?:[0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?|[0-9]{4,15}(?:[.,][0-9]{1,2})?))/giu,
     (_m, prefix: string, num: string) => `${prefix}${syntheticFormattedNumber(num, '1234500000000000')}`,
   );
 
-  // 2. Vietnamese mobile phone numbers (+84 / 03|05|07|8|09 + 8 digits)
+  // 2. Vietnamese mobile phone numbers (+84 / 03|05|07|08|09 + 8 digits)
   text = text.replace(/(?<!\d)(\+?84|0)((?:3|5|7|8|9)\d{8})(?!\d)/g, (_m, cc: string, rest: string) => {
     return `${cc}${rest[0]}00000088`;
   });
 
-  // 3. Labelled bank account numbers (also match compact format like "21:00TK: xxxx4567890")
+  // 3. Labelled bank account numbers (never swallow trailing " -amount" signs across whitespace)
   text = text.replace(
-    /((?:^|[^A-Za-z])(?:S?TK|T[aà]i\s+kho[aả]n|Tai\s+khoan|Account|accountNumber|account_number|receiver_account|sender_account)\s*["']?\s*[:=]?\s*["']?)([xX*0-9][xX*0-9 -]{4,22}[0-9])/giu,
+    /((?:^|[^A-Za-z])(?:S?TK|T[aà]i\s+kho[aả]n|Tai\s+khoan|Account|accountNumber|account_number|receiver_account|sender_account)\s*["']?\s*[:=]?\s*["']?)([xX*0-9]{4,24}(?:-[xX*0-9]{2,6}(?![.,]\d))*)/giu,
     (_m, prefix: string, acc: string) => `${prefix}${maskAccountDigits(acc)}`,
+  );
+  text = text.replace(
+    /(\b(?:CT\s+tu|toi)\s+)([xX*0-9]{6,20})\b/gi,
+    (_m, pfx: string, acc: string) => `${pfx}${maskAccountDigits(acc)}`,
   );
 
   // 4. Unlabelled standalone 9-20 digit numbers (routing/bank card spans, skip formatted amounts & tokens)
@@ -152,15 +167,15 @@ export function redactSensitiveText(raw: string, opts?: RedactOptions): string {
     return `1${'0'.repeat(digits.length - 3)}77`;
   });
 
-  // 5. Vietnamese uppercase full names (e.g. NGUYEN VAN A, TRAN THI B) stopping cleanly at bank keywords
+  // 5. Vietnamese uppercase full names (e.g. NGUYEN VAN A, PHAM THANH NAM) stopping cleanly at bank keywords/phrases
   text = text.replace(
-    /\b(?:NGUYEN|TRAN|LE|PHAM|HOANG|HUYNH|PHAN|VU|VO|DANG|BUI|DO|HO|NGO|DUONG|LY)(?:\s+[A-Z]{1,8}){1,4}\b/g,
+    /\b(?:NGUYEN|TRAN|LE|PHAM|HOANG|HUYNH|PHAN|VU|VO|DANG|BUI|DO|HO|NGO|DUONG|LY|TRINH|DINH|TRUONG|LUONG|DOAN)(?:\s+[A-Z]{1,10}){1,5}\b/g,
     (span: string) => {
       const tokens = span.split(/\s+/);
       const nameTokens: string[] = [];
-      for (const tok of tokens) {
-        if (NAME_STOP_WORDS.has(tok)) break;
-        nameTokens.push(tok);
+      for (let i = 0; i < tokens.length; i += 1) {
+        if (i > 0 && isNameBoundaryToken(tokens, i)) break;
+        nameTokens.push(tokens[i]);
       }
       if (nameTokens.length < 2) return span;
       const tailTokens = tokens.slice(nameTokens.length);
@@ -175,10 +190,10 @@ export function redactSensitiveText(raw: string, opts?: RedactOptions): string {
       (_m, sign: string, num: string) => `${sign}${syntheticFormattedNumber(num, '1000000000000000')}`,
     );
     text = text.replace(
-      /([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?)(\s*(?:VND|VNĐ|đ|₫|USD)\b)/giu,
+      /([0-9]{1,3}(?:[.,][0-9]{3})+(?:[.,][0-9]{1,2})?)(\s*(?:VND|VNĐ|đ|Đ|₫|USD)(?![A-Za-z0-9_]))/giu,
       (_m, num: string, unit: string) => `${syntheticFormattedNumber(num, '1000000000000000')}${unit}`,
     );
-    text = text.replace(/\b(DH|ORD|PAY|AUTO|HD|BILL|INV)([A-Z0-9_-]{3,16})\b/gi, (_m, pfx: string, code: string) => {
+    text = text.replace(/\b(DH|ORD|PAY|AUTO|HD|BILL|INV)([A-Z0-9_-]*\d[A-Z0-9_-]{1,15})\b/gi, (_m, pfx: string, code: string) => {
       return `${pfx}${code.replace(/[A-Za-z0-9]/g, '0')}`;
     });
   }
