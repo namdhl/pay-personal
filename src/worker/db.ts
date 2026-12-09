@@ -19,9 +19,14 @@ import type {
   PublicPaymentCheckout,
   TransactionDirection,
   TransactionRecord,
+  UniversalParserConfig,
   WebhookDeliveryRecord,
   WebhookRule,
 } from '../shared/types';
+import {
+  DEFAULT_UNIVERSAL_PARSER_CONFIG,
+  parseUniversalParserConfigJson,
+} from '../shared/universal-parser';
 import { DEFAULT_AUTHORIZED_EMAIL_SENDERS, findBank } from '../shared/banks';
 import { normalizeAccountNumber } from '../shared/vietqr';
 import { sanitizeHalftonePreset } from '../shared/halftone';
@@ -70,6 +75,7 @@ export const TX_SUMMARY_COLUMNS =
 const CACHE_TTL_MS = 5000;
 const settingsCache = new WeakMap<object, Map<string, { value: AppSettings; expiresAt: number }>>();
 const secretsCache = new WeakMap<object, Map<string, { value: RuntimeSecrets; expiresAt: number }>>();
+const universalParserCache = new WeakMap<object, { value: UniversalParserConfig; expiresAt: number }>();
 
 function getEnvSignature(env: Env): string {
   return `${env.ADMIN_PASSWORD || ''}|${env.SESSION_SECRET || ''}|${env.INGEST_SECRET || ''}`;
@@ -79,6 +85,7 @@ function getEnvSignature(env: Env): string {
 export function invalidateSettingsCache(db: D1Database): void {
   settingsCache.delete(db as unknown as object);
   secretsCache.delete(db as unknown as object);
+  universalParserCache.delete(db as unknown as object);
 }
 
 /** Whether FTS5 full-text search is active on the given D1 instance. */
@@ -1511,6 +1518,44 @@ export async function updateSettings(
   return getSettings(db, env);
 }
 
+/** Load Universal Notification Parser JSON config from settings (with 5s isolate cache). */
+export async function getUniversalParserConfig(db: D1Database): Promise<UniversalParserConfig> {
+  await ensureSchema(db);
+  const dbKey = db as unknown as object;
+  const cached = universalParserCache.get(dbKey);
+  const nowMs = Date.now();
+  if (cached && cached.expiresAt > nowMs) {
+    return cached.value;
+  }
+  const row = await db
+    .prepare("SELECT value FROM settings WHERE key = 'universal_parser_config' LIMIT 1")
+    .first<{ value?: string }>();
+  const config = row?.value ? parseUniversalParserConfigJson(row.value) : { ...DEFAULT_UNIVERSAL_PARSER_CONFIG };
+  universalParserCache.set(dbKey, { value: config, expiresAt: nowMs + CACHE_TTL_MS });
+  return config;
+}
+
+/** Persist Universal Notification Parser JSON config into settings and refresh isolate cache. */
+export async function saveUniversalParserConfig(
+  db: D1Database,
+  config: UniversalParserConfig,
+): Promise<UniversalParserConfig> {
+  await ensureSchema(db);
+  const normalized = parseUniversalParserConfigJson(JSON.stringify(config));
+  const nowIso = new Date().toISOString();
+  await db
+    .prepare(
+      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+    )
+    .bind('universal_parser_config', JSON.stringify(normalized), nowIso)
+    .run();
+  universalParserCache.set(db as unknown as object, {
+    value: normalized,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  });
+  return normalized;
+}
+
 export interface TransactionQueryFilters {
   page?: number;
   limit?: number;
@@ -2275,10 +2320,28 @@ export async function updateWebhook(
   db: D1Database,
   id: number,
   patch: Partial<WebhookRule>,
+  allowLocal = false,
 ): Promise<WebhookRule | null> {
   const existing = await getWebhookById(db, id);
   if (!existing) return null;
-  const merged = { ...existing, ...patch };
+
+  const cleanPatchSecret =
+    patch.secret_key !== undefined &&
+    (patch.secret_key === null || !isMaskedSecretPlaceholder(String(patch.secret_key)))
+      ? patch.secret_key
+      : undefined;
+  const cleanPatchApiKey =
+    patch.api_key !== undefined &&
+    (patch.api_key === null || !isMaskedSecretPlaceholder(String(patch.api_key)))
+      ? patch.api_key
+      : undefined;
+
+  const merged = {
+    ...existing,
+    ...patch,
+    secret_key: cleanPatchSecret !== undefined ? cleanPatchSecret : existing.secret_key,
+    api_key: cleanPatchApiKey !== undefined ? cleanPatchApiKey : existing.api_key,
+  };
   if (!VALID_PAYLOAD_FORMATS.has(merged.payload_format)) throw new Error('Định dạng payload_format không hợp lệ');
   if (!VALID_AUTH_TYPES.has(merged.auth_type)) throw new Error('Loại xác thực auth_type không hợp lệ');
   if (!VALID_FILTER_TYPES.has(merged.filter_type)) throw new Error('Loại lọc filter_type không hợp lệ');
@@ -2286,6 +2349,34 @@ export async function updateWebhook(
   const codePrefixes = sanitizeStringArray(merged.code_prefixes, 'code_prefixes');
   const rawMinAmt = Number(merged.min_amount || 0);
   const minAmount = Number.isFinite(rawMinAmt) ? Math.max(0, rawMinAmt) : 0;
+
+  if (patch.url !== undefined) {
+    const newOrigin = assertAllowedWebhookUrl(String(merged.url || '').trim(), allowLocal).origin.toLowerCase();
+    let oldOrigin: string | null = null;
+    try {
+      oldOrigin = assertAllowedWebhookUrl(String(existing.url || '').trim(), allowLocal).origin.toLowerCase();
+    } catch {
+      oldOrigin = null;
+    }
+    if (oldOrigin !== newOrigin) {
+      const carriesApiKey =
+        Boolean(existing.api_key && existing.api_key.trim()) &&
+        cleanPatchApiKey === undefined &&
+        (merged.auth_type === 'api_key' || merged.auth_type === 'bearer');
+      const carriesSecretKey =
+        Boolean(existing.secret_key && existing.secret_key.trim()) &&
+        cleanPatchSecret === undefined &&
+        merged.auth_type === 'hmac';
+      const carriesExtraHeaders =
+        Boolean(existing.extra_headers && existing.extra_headers.trim()) && patch.extra_headers === undefined;
+      if (carriesApiKey || carriesSecretKey || carriesExtraHeaders) {
+        throw new Error(
+          'Khi đổi tên miền URL đích của Webhook, vui lòng nhập lại khoá xác thực / extra_headers tương ứng (hoặc chuyển sang auth_type = none) để bảo vệ thông tin bí mật',
+        );
+      }
+    }
+  }
+
   const now = new Date().toISOString();
 
   await db

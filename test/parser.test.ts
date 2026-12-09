@@ -668,10 +668,75 @@ describe('Unified Bank Email & Notification Parser', () => {
     expect(matchRes.matches).toBe(true);
   });
 
-  it('parses ACB SMS/push TK(VND) notifications accurately without letting GD trace hijack amount', () => {
+  it('parses ACB SMS/push TK(VND) notifications with CK/GD descriptions, digits after GD:, unformatted integers, and debit sign', () => {
+    const m1 = parseBankNotification({
+      sender: 'ACB',
+      text: 'ACB: TK 10203040(VND) + 250,000 luc 09:15 03/12/2026. So du 15,250,000. GD: CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET CK, 990011223344-09001112223-AUTO1A2B3C',
+    });
+    expect(m1.is_transaction).toBe(true);
+    expect(m1.bank_code).toBe('ACB');
+    expect(m1.account_number).toBe('10203040');
+    expect(m1.amount).toBe(250000);
+    expect(m1.transaction_type).toBe('credit');
+    expect(m1.balance_after).toBe(15250000);
+    expect(m1.transaction_date).toBe('2026-12-03T09:15:00+07:00');
+    expect(m1.description).toBe(
+      'CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET CK, 990011223344-09001112223-AUTO1A2B3C',
+    );
+    expect(m1.sender_name).toBe('CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET');
+    expect(m1.reference_code).toBe('990011223344');
+    expect(m1.order_id).toBe('AUTO1A2B3C');
+
+    const m2 = parseBankNotification({
+      sender: 'ACB',
+      text: 'ACB: TK 10203040(VND) + 250,000 luc 18:30 02/12/2026. So du 15,000,000. GD: AUTO9F8E7D6C5B GD 1122IBT9xYZ000AB 021226-18:30:45',
+    });
+    expect(m2.is_transaction).toBe(true);
+    expect(m2.bank_code).toBe('ACB');
+    expect(m2.account_number).toBe('10203040');
+    expect(m2.amount).toBe(250000);
+    expect(m2.transaction_type).toBe('credit');
+    expect(m2.balance_after).toBe(15000000);
+    expect(m2.transaction_date).toBe('2026-12-02T18:30:45+07:00');
+    expect(m2.description).toBe('AUTO9F8E7D6C5B GD 1122IBT9xYZ000AB 021226-18:30:45');
+    expect(m2.reference_code).toBe('1122IBT9xYZ000AB');
+    expect(m2.order_id).toBe('AUTO9F8E7D6C5B');
+    expect(m2.sender_name).toBeNull();
+
+    // Adversarial: digits immediately after GD: must never hijack amount
+    const advDigits = parseBankNotification({
+      sender: 'Kiểm tra trực tiếp',
+      subject: 'Kiểm tra trực tiếp',
+      text: 'ACB: TK 10203040(VND) + 250,000 luc 09:15 03/12/2026. So du 15,250,000. GD: 990011223344-09001112223-AUTO1A2B3C',
+    });
+    expect(advDigits.bank_code).toBe('ACB');
+    expect(advDigits.amount).toBe(250000);
+    expect(advDigits.reference_code).toBe('990011223344');
+    expect(advDigits.order_id).toBe('AUTO1A2B3C');
+
+    // Adversarial: unformatted integer amount without commas
+    const advUnformatted = parseBankNotification({
+      sender: 'MacroDroid',
+      text: 'ACB: TK 10203040(VND) + 250000 luc 09:15 03/12/2026. So du 15,250,000. GD: DH1024',
+    });
+    expect(advUnformatted.bank_code).toBe('ACB');
+    expect(advUnformatted.amount).toBe(250000);
+    expect(advUnformatted.order_id).toBe('DH1024');
+
+    // Adversarial: outgoing debit must keep - 150,000 and ignore +999,000 in GD content
+    const advDebit = parseBankNotification({
+      sender: 'ACB',
+      text: 'ACB: TK 10203040(VND) - 150,000 luc 09:15 03/12/2026. So du 15,100,000. GD: CHUYEN KHOAN +999,000 VND',
+    });
+    expect(advDebit.is_transaction).toBe(true);
+    expect(advDebit.transaction_type).toBe('debit');
+    expect(advDebit.amount).toBe(150000);
+  });
+
+  it('parses real-world ACB TK(VND) notifications with and without dots after date/balance, MacroDroid prefix, and generic fallback', () => {
     const expectedDesc = '160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27';
 
-    // Variant A: with period after date
+    // Variant A: user exact message (with dot after date)
     const acbWithDot = parseBankNotification({
       sender: 'Thông báo điện thoại',
       text: 'ACB: TK 26420041(VND) + 360,000 luc 20:57 08/12/2026. So du 43,914,325. GD: 160925989257 0377733251 AUTO8B3A8C4886 GD 6342BIDVELQ4BYZI 081226-20:57:27',
@@ -742,56 +807,5 @@ describe('Unified Bank Email & Notification Parser', () => {
     expect(genericNoAcb.balance_after).toBe(43914325);
     expect(genericNoAcb.order_id).toBe('AUTO8B3A8C4886');
     expect(extractOrderId(expectedDesc)).toBe('AUTO8B3A8C4886');
-
-    // Additional ACB SMS variants
-    const m1 = parseBankNotification({
-      sender: 'ACB',
-      text: 'ACB: TK 10203040(VND) + 250,000 luc 09:15 03/12/2026. So du 15,250,000. GD: CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET CK, 990011223344-09001112223-AUTO1A2B3C',
-    });
-    expect(m1.is_transaction).toBe(true);
-    expect(m1.bank_code).toBe('ACB');
-    expect(m1.account_number).toBe('10203040');
-    expect(m1.amount).toBe(250000);
-    expect(m1.transaction_type).toBe('credit');
-    expect(m1.balance_after).toBe(15250000);
-    expect(m1.transaction_date).toBe('2026-12-03T09:15:00+07:00');
-    expect(m1.description).toBe(
-      'CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET CK, 990011223344-09001112223-AUTO1A2B3C',
-    );
-    expect(m1.sender_name).toBe('CONG TY CO PHAN CONG NGHE PHAN MEM MAU VIET');
-    expect(m1.reference_code).toBe('990011223344');
-    expect(m1.order_id).toBe('AUTO1A2B3C');
-
-    const m2 = parseBankNotification({
-      sender: 'ACB',
-      text: 'ACB: TK 10203040(VND) + 250,000 luc 18:30 02/12/2026. So du 15,000,000. GD: AUTO9F8E7D6C5B GD 1122IBT9xYZ000AB 021226-18:30:45',
-    });
-    expect(m2.is_transaction).toBe(true);
-    expect(m2.bank_code).toBe('ACB');
-    expect(m2.account_number).toBe('10203040');
-    expect(m2.amount).toBe(250000);
-    expect(m2.transaction_type).toBe('credit');
-    expect(m2.balance_after).toBe(15000000);
-    expect(m2.transaction_date).toBe('2026-12-02T18:30:45+07:00');
-    expect(m2.description).toBe('AUTO9F8E7D6C5B GD 1122IBT9xYZ000AB 021226-18:30:45');
-    expect(m2.reference_code).toBe('1122IBT9xYZ000AB');
-    expect(m2.order_id).toBe('AUTO9F8E7D6C5B');
-    expect(m2.sender_name).toBeNull();
-
-    const advUnformatted = parseBankNotification({
-      sender: 'MacroDroid',
-      text: 'ACB: TK 10203040(VND) + 250000 luc 09:15 03/12/2026. So du 15,250,000. GD: DH1024',
-    });
-    expect(advUnformatted.bank_code).toBe('ACB');
-    expect(advUnformatted.amount).toBe(250000);
-    expect(advUnformatted.order_id).toBe('DH1024');
-
-    const advDebit = parseBankNotification({
-      sender: 'ACB',
-      text: 'ACB: TK 10203040(VND) - 150,000 luc 09:15 03/12/2026. So du 15,100,000. GD: CHUYEN KHOAN +999,000 VND',
-    });
-    expect(advDebit.is_transaction).toBe(true);
-    expect(advDebit.transaction_type).toBe('debit');
-    expect(advDebit.amount).toBe(150000);
   });
 });
