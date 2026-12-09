@@ -76,9 +76,15 @@ const CACHE_TTL_MS = 5000;
 const settingsCache = new WeakMap<object, Map<string, { value: AppSettings; expiresAt: number }>>();
 const secretsCache = new WeakMap<object, Map<string, { value: RuntimeSecrets; expiresAt: number }>>();
 const universalParserCache = new WeakMap<object, { value: UniversalParserConfig; expiresAt: number }>();
+const bankAccountsCache = new WeakMap<object, { value: BankAccountRecord[]; expiresAt: number }>();
 
 function getEnvSignature(env: Env): string {
   return `${env.ADMIN_PASSWORD || ''}|${env.SESSION_SECRET || ''}|${env.INGEST_SECRET || ''}`;
+}
+
+/** Invalidate cached bank accounts list for a D1 instance after mutation. */
+export function invalidateBankAccountsCache(db: D1Database): void {
+  bankAccountsCache.delete(db as unknown as object);
 }
 
 /** Invalidate in-isolate micro-caches for settings and runtime secrets on a D1 instance. */
@@ -86,6 +92,7 @@ export function invalidateSettingsCache(db: D1Database): void {
   settingsCache.delete(db as unknown as object);
   secretsCache.delete(db as unknown as object);
   universalParserCache.delete(db as unknown as object);
+  bankAccountsCache.delete(db as unknown as object);
 }
 
 /** Whether FTS5 full-text search is active on the given D1 instance. */
@@ -1688,14 +1695,14 @@ export async function listTransactions(
 
 export async function getTransactionDetail(db: D1Database, id: number): Promise<TransactionRecord | null> {
   await ensureSchema(db);
-  const row = await db.prepare('SELECT * FROM transactions WHERE id = ?').bind(id).first<Record<string, unknown>>();
+  const [txRes, delivRes] = await db.batch([
+    db.prepare('SELECT * FROM transactions WHERE id = ?').bind(id),
+    db.prepare('SELECT * FROM webhook_deliveries WHERE transaction_id = ? ORDER BY id DESC').bind(id),
+  ]);
+  const row = (txRes.results?.[0] as Record<string, unknown> | undefined) ?? null;
   if (!row) return null;
   const tx = mapTransactionRow(row);
-  const { results } = await db
-    .prepare('SELECT * FROM webhook_deliveries WHERE transaction_id = ? ORDER BY id DESC')
-    .bind(id)
-    .all<Record<string, unknown>>();
-  tx.deliveries = results.map(mapDeliveryRow);
+  tx.deliveries = ((delivRes.results || []) as Record<string, unknown>[]).map(mapDeliveryRow);
   return tx;
 }
 
@@ -2493,10 +2500,18 @@ export async function getInboundEvent(db: D1Database, id: number): Promise<Inbou
 
 export async function listBankAccounts(db: D1Database): Promise<BankAccountRecord[]> {
   await ensureSchema(db);
+  const dbKey = db as unknown as object;
+  const now = Date.now();
+  const cached = bankAccountsCache.get(dbKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value.map((a) => ({ ...a }));
+  }
   const { results } = await db
     .prepare('SELECT * FROM bank_accounts ORDER BY is_default DESC, id ASC')
     .all<Record<string, unknown>>();
-  return results.map(mapBankAccountRow);
+  const mapped = results.map(mapBankAccountRow);
+  bankAccountsCache.set(dbKey, { value: mapped.map((a) => ({ ...a })), expiresAt: now + CACHE_TTL_MS });
+  return mapped;
 }
 
 export function mapPaymentLinkRow(row: Record<string, unknown>): PaymentLinkRecord {
@@ -2833,8 +2848,16 @@ export async function listSepayApiTransactions(
 
   if (params.account_number?.trim()) {
     const acc = params.account_number.trim();
-    clauses.push('(account_number = ? OR account_number LIKE ?)');
-    bindings.push(acc, `%${acc.slice(-6)}`);
+    const cleanAcc = normalizeAccountNumber(acc);
+    const suffix = cleanAcc.slice(-6);
+    if (suffix.length >= 4) {
+      const escapedSuffix = suffix.replace(/[\\%_]/g, '\\$&');
+      clauses.push("(account_number = ? OR account_number LIKE ? ESCAPE '\\')");
+      bindings.push(acc, `%${escapedSuffix}`);
+    } else {
+      clauses.push('account_number = ?');
+      bindings.push(acc);
+    }
   }
   if (params.since_id && Number.isFinite(params.since_id)) {
     clauses.push('id > ?');

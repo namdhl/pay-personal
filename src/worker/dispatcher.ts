@@ -10,6 +10,50 @@ import { getWebhookById, listWebhooks, mapDeliveryRow } from './db';
 
 const RETRY_DELAYS_SECONDS = [0, 5, 15, 45, 120, 300, 480, 780] as const;
 const MAX_ATTEMPTS = 8;
+const MAX_RESPONSE_LOG_BYTES = 32 * 1024;
+const responseTextDecoder = new TextDecoder();
+
+/** Reads up to `maxBytes` of an upstream HTTP response body without throwing on larger streams. */
+async function readResponseTextPrefix(resp: Response, maxBytes = MAX_RESPONSE_LOG_BYTES): Promise<string> {
+  try {
+    if (!resp.body) {
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      return responseTextDecoder.decode(buf.byteLength > maxBytes ? buf.subarray(0, maxBytes) : buf);
+    }
+    const reader = resp.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength > remaining) {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        try {
+          await reader.cancel();
+        } catch {
+          // ignore cancel errors
+        }
+        break;
+      }
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    if (chunks.length === 0) return '';
+    if (chunks.length === 1) return responseTextDecoder.decode(chunks[0]);
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return responseTextDecoder.decode(out);
+  } catch {
+    return '';
+  }
+}
 
 export interface SepayWebhookPayload {
   id: number;
@@ -463,7 +507,7 @@ export async function executeDeliveryById(
     );
 
     responseCode = resp.status;
-    responseBody = (await resp.text().catch(() => '')).slice(0, 1000);
+    responseBody = (await readResponseTextPrefix(resp)).slice(0, 1000);
 
     if (resp.status >= 300 && resp.status < 400) {
       errorCode = 'REDIRECT_BLOCKED';
@@ -562,24 +606,33 @@ export async function dispatchWebhooksForTransaction(
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const leaseIso = new Date(nowMs + 30_000).toISOString();
-    const createdIds: number[] = [];
-
+    const insertStmts: D1PreparedStatement[] = [];
     for (const rule of rules) {
       const { matches, matchedCode } = matchWebhookRule(rule, tx);
       if (!matches) continue;
       const payloadJson = buildWebhookPayload(rule, tx, matchedCode);
-      const ins = await db
-        .prepare(
-          `INSERT INTO webhook_deliveries (
-            transaction_id, webhook_id, webhook_name, url, payload_json,
-            status, attempt_number, next_attempt_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
-        )
-        .bind(tx.id, rule.id, rule.name, rule.url, payloadJson, leaseIso, nowIso)
-        .run();
-      createdIds.push(Number(ins.meta.last_row_id));
+      insertStmts.push(
+        db
+          .prepare(
+            `INSERT INTO webhook_deliveries (
+              transaction_id, webhook_id, webhook_name, url, payload_json,
+              status, attempt_number, next_attempt_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, 'pending', 0, ?, ?)`,
+          )
+          .bind(tx.id, rule.id, rule.name, rule.url, payloadJson, leaseIso, nowIso),
+      );
     }
 
+    if (insertStmts.length === 0) {
+      await db
+        .prepare("UPDATE transactions SET webhook_status = 'no_endpoint' WHERE id = ?")
+        .bind(tx.id)
+        .run();
+      return [];
+    }
+
+    const runResults = await Promise.all(insertStmts.map((s) => s.run()));
+    const createdIds = runResults.map((r) => Number(r.meta.last_row_id)).filter((id) => id > 0);
     if (createdIds.length === 0) {
       await db
         .prepare("UPDATE transactions SET webhook_status = 'no_endpoint' WHERE id = ?")
@@ -716,7 +769,7 @@ export async function sendTestWebhook(
       },
       allowLocal,
     );
-    const bodyText = (await resp.text().catch(() => '')).slice(0, 1500);
+    const bodyText = (await readResponseTextPrefix(resp)).slice(0, 1500);
     const ok = resp.status >= 200 && resp.status < 300;
     return {
       ok,
@@ -761,7 +814,13 @@ export async function sendTelegramMessage(
     }),
     signal: AbortSignal.timeout(6000),
   });
-  const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+  let data: { ok?: boolean; description?: string } = {};
+  try {
+    const raw = await readResponseTextPrefix(resp);
+    if (raw) data = JSON.parse(raw) as { ok?: boolean; description?: string };
+  } catch {
+    data = {};
+  }
   return { ok: Boolean(resp.ok && data.ok !== false), description: data.description };
 }
 

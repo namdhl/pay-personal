@@ -60,6 +60,7 @@ import {
   getSettings,
   getTransactionDetail,
   getWebhookById,
+  invalidateBankAccountsCache,
   listBankAccounts,
   listDeliveries,
   listInboundEvents,
@@ -1310,14 +1311,15 @@ async function resolveOrderPaymentCheck(db: D1Database, rawCode: string, explici
   const paymentLink = linkRow ? mapPaymentLinkRow(linkRow) : null;
   const searchCode = paymentLink?.order_code || orderCode;
 
+  const escapedLike = searchCode.replace(/[\\%_]/g, '\\$&');
   const { results: txRows } = await db
     .prepare(
       `SELECT * FROM transactions
        WHERE transaction_type = 'credit'
-         AND (UPPER(COALESCE(order_id, '')) = UPPER(?) OR UPPER(COALESCE(description, '')) LIKE UPPER(?))
+         AND (UPPER(COALESCE(order_id, '')) = UPPER(?) OR UPPER(COALESCE(description, '')) LIKE UPPER(?) ESCAPE '\\')
        ORDER BY id DESC LIMIT 25`,
     )
-    .bind(searchCode, `%${searchCode}%`)
+    .bind(searchCode, `%${escapedLike}%`)
     .all<Record<string, unknown>>();
 
   const escaped = searchCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1893,6 +1895,7 @@ async function executeMcpTool(
             .run();
         }
 
+        invalidateBankAccountsCache(env.DB);
         const accounts = await listBankAccounts(env.DB);
         return { result: toolOk({ accounts, default_account: getDefaultBankAccount(accounts) }) };
       }
@@ -1906,6 +1909,7 @@ async function executeMcpTool(
           env.DB.prepare('UPDATE bank_accounts SET is_default = 0'),
           env.DB.prepare('UPDATE bank_accounts SET is_default = 1 WHERE id = ?').bind(id),
         ]);
+        invalidateBankAccountsCache(env.DB);
         const accounts = await listBankAccounts(env.DB);
         return { result: toolOk({ accounts, default_account: getDefaultBankAccount(accounts) }) };
       }
@@ -1916,6 +1920,7 @@ async function executeMcpTool(
         const row = await env.DB.prepare('SELECT id FROM bank_accounts WHERE id = ?').bind(id).first<{ id: number }>();
         if (!row) return { result: toolErr(`Không tìm thấy tài khoản ngân hàng #${id}`) };
         await env.DB.prepare('DELETE FROM bank_accounts WHERE id = ?').bind(id).run();
+        invalidateBankAccountsCache(env.DB);
         return { result: toolOk({ deleted_id: id, accounts: await listBankAccounts(env.DB) }) };
       }
 

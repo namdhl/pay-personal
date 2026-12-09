@@ -1252,24 +1252,51 @@ export async function ingestWebhookJson(params: {
       const baseEventId = body.event_id ? String(body.event_id).trim() : '';
       const outcomes: IngestOutcome[] = [];
 
+      const batchSource =
+        typeof body.source === 'string' && body.source.trim() ? body.source : 'webhook';
+      const batchOwnerId =
+        typeof body.owner_id === 'string'
+          ? body.owner_id
+          : typeof body.owner === 'string'
+            ? body.owner
+            : undefined;
       const effectivePrefixes = await resolveMergedOrderPrefixes(db, settings);
       for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
-        const segRegexParsed = parseBankNotification({
+        const segUni = await tryUniversalRulesOverride({
+          db,
+          payload: { ...body, message: seg, text: seg },
+          source: batchSource,
           sender,
-          subject: titleHint,
-          text: seg,
+          ownerId: batchOwnerId,
           customPrefixes: effectivePrefixes,
         });
-        const segParsed = await maybeRefineWithAi({
-          env,
-          settings,
-          sender,
-          subject: titleHint,
-          text: seg,
-          parsed: segRegexParsed,
-          customPrefixes: effectivePrefixes,
-        });
+        let segParsed: ParsedTransactionResult;
+        if (segUni?.stop && segUni.parsed) {
+          segParsed = segUni.parsed;
+        } else {
+          const segRegexParsed = parseBankNotification({
+            sender,
+            subject: titleHint,
+            text: seg,
+            customPrefixes: effectivePrefixes,
+          });
+          segParsed = await maybeRefineWithAi({
+            env,
+            settings,
+            sender,
+            subject: titleHint,
+            text: seg,
+            parsed: segRegexParsed,
+            customPrefixes: effectivePrefixes,
+          });
+          if ((!segParsed.is_transaction || segParsed.amount <= 0) && segUni?.validationErrorFallback) {
+            segParsed = {
+              ...segParsed,
+              raw_fields: { ...segParsed.raw_fields, _validation_error: segUni.validationErrorFallback },
+            };
+          }
+        }
         const itemOutcome = await commitParsedTransaction({
           db,
           env,
@@ -1315,6 +1342,12 @@ export async function ingestWebhookJson(params: {
     payload: body,
     source: typeof body.source === 'string' && body.source.trim() ? body.source : 'webhook',
     sender: typeof body.sender === 'string' ? body.sender : typeof body.from === 'string' ? body.from : '',
+    ownerId:
+      typeof body.owner_id === 'string'
+        ? body.owner_id
+        : typeof body.owner === 'string'
+          ? body.owner
+          : undefined,
     customPrefixes: effectivePrefixes,
   });
 
@@ -1404,20 +1437,26 @@ export async function tryUniversalRulesOverride(params: {
   }
 
   const failedTrace = res.rule_traces.find((t) => t.matched && !t.valid);
+  const errMsg = failedTrace
+    ? failedTrace.validation_errors.join('; ') || 'Dữ liệu trích xuất không hợp lệ'
+    : '';
+  if (!cfg.builtin_fallback_enabled) {
+    const legacy = universalToLegacyParsed(res, extractOrder);
+    const skipReason =
+      errMsg ||
+      res.rule_traces.find((t) => t.skipped_reason)?.skipped_reason ||
+      'Không khớp quy tắc Universal Parser (đã tắt fallback mặc định)';
+    return {
+      parsed: {
+        ...legacy,
+        is_transaction: false,
+        amount: 0,
+        raw_fields: { ...legacy.raw_fields, _validation_error: skipReason },
+      },
+      stop: true,
+    };
+  }
   if (failedTrace) {
-    const errMsg = failedTrace.validation_errors.join('; ') || 'Dữ liệu trích xuất không hợp lệ';
-    if (!cfg.builtin_fallback_enabled) {
-      const legacy = universalToLegacyParsed(res, extractOrder);
-      return {
-        parsed: {
-          ...legacy,
-          is_transaction: false,
-          amount: 0,
-          raw_fields: { ...legacy.raw_fields, _validation_error: errMsg },
-        },
-        stop: true,
-      };
-    }
     return { validationErrorFallback: errMsg, stop: false };
   }
   return null;

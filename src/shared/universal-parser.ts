@@ -720,6 +720,63 @@ function normalizeDirection(
   return 'UNKNOWN';
 }
 
+const MAX_COMPILED_REGEX_CACHE = 256;
+const compiledRuleRegexCache = new Map<string, { re?: RegExp; error?: string }>();
+
+function cacheSetBounded(key: string, val: { re?: RegExp; error?: string }): void {
+  if (compiledRuleRegexCache.has(key)) {
+    compiledRuleRegexCache.delete(key);
+  } else if (compiledRuleRegexCache.size >= MAX_COMPILED_REGEX_CACHE) {
+    const oldest = compiledRuleRegexCache.keys().next().value;
+    if (oldest !== undefined) compiledRuleRegexCache.delete(oldest);
+  }
+  compiledRuleRegexCache.set(key, val);
+}
+
+function getOrCompileSafeRegex(rawPattern: string, flags: string): { re?: RegExp; error?: string } {
+  const key = `re\0${flags}\0${rawPattern}`;
+  const hit = compiledRuleRegexCache.get(key);
+  if (hit) {
+    compiledRuleRegexCache.delete(key);
+    compiledRuleRegexCache.set(key, hit);
+    return hit;
+  }
+  const check = validateSafeRegex(rawPattern);
+  if (!check.safe) {
+    const res = { error: check.error };
+    cacheSetBounded(key, res);
+    return res;
+  }
+  try {
+    const res = { re: new RegExp(check.normalizedPattern, flags) };
+    cacheSetBounded(key, res);
+    return res;
+  } catch (err) {
+    const res = { error: err instanceof Error ? err.message : 'Regex không hợp lệ' };
+    cacheSetBounded(key, res);
+    return res;
+  }
+}
+
+function getOrCompileTemplateRegex(templatePattern: string, flags: string): { re?: RegExp; error?: string } {
+  const key = `tpl\0${flags}\0${templatePattern}`;
+  const hit = compiledRuleRegexCache.get(key);
+  if (hit) {
+    compiledRuleRegexCache.delete(key);
+    compiledRuleRegexCache.set(key, hit);
+    return hit;
+  }
+  const compiled = compileTemplateToRegex(templatePattern);
+  if (!compiled.ok) {
+    const res = { error: compiled.error };
+    cacheSetBounded(key, res);
+    return res;
+  }
+  const reRes = getOrCompileSafeRegex(compiled.pattern, flags);
+  cacheSetBounded(key, reRes);
+  return reRes;
+}
+
 function extractViaBuilderFields(
   rule: UniversalParserRule,
   text: string,
@@ -734,17 +791,12 @@ function extractViaBuilderFields(
       ? '\\s*' + escapeRegexLiteral(ext.suffix).replace(/\\?\s+/g, '\\s*')
       : '';
     const rawRe = `${pre}${builderKindPattern(ext.kind)}${suf}`;
-    const check = validateSafeRegex(rawRe);
-    if (!check.safe) continue;
-    try {
-      const re = new RegExp(check.normalizedPattern, flags);
-      const m = re.exec(text);
-      if (m && m[1] !== undefined) {
-        captures[ext.field] = m[1].trim();
-        hits += 1;
-      }
-    } catch {
-      // ignore invalid fragment
+    const compiled = getOrCompileSafeRegex(rawRe, flags);
+    if (!compiled.re) continue;
+    const m = compiled.re.exec(text);
+    if (m && m[1] !== undefined) {
+      captures[ext.field] = m[1].trim();
+      hits += 1;
     }
   }
   return { matched: hits > 0, captures, error: undefined };
@@ -754,23 +806,17 @@ function extractViaRegexRule(
   rule: UniversalParserRule,
   text: string,
 ): { matched: boolean; captures: Record<string, string>; error?: string } {
-  let effectivePattern = rule.regex_pattern;
-  if (rule.mode === 'template') {
-    const compiled = compileTemplateToRegex(rule.template_pattern);
-    if (!compiled.ok) {
-      return { matched: false, captures: {}, error: compiled.error };
-    }
-    effectivePattern = compiled.pattern;
-  }
-
-  const check = validateSafeRegex(effectivePattern);
-  if (!check.safe) {
-    return { matched: false, captures: {}, error: check.error };
-  }
-
   const flags = rule.case_insensitive ? 'im' : 'm';
-  const re = new RegExp(check.normalizedPattern, flags);
-  const m = re.exec(text);
+  const compiled =
+    rule.mode === 'template'
+      ? getOrCompileTemplateRegex(rule.template_pattern, flags)
+      : getOrCompileSafeRegex(rule.regex_pattern, flags);
+
+  if (!compiled.re) {
+    return { matched: false, captures: {}, error: compiled.error };
+  }
+
+  const m = compiled.re.exec(text);
   if (!m) {
     return { matched: false, captures: {} };
   }
@@ -856,8 +902,17 @@ export function ruleMatchesConditions(
   if (!rule.enabled) {
     return { ok: false, reason: 'disabled' };
   }
-  if (rule.sources.length > 0 && !rule.sources.map((s) => sanitizeSourceName(s)).includes(envelope.source)) {
-    return { ok: false, reason: `source_mismatch:${envelope.source}` };
+  if (rule.sources.length > 0) {
+    let matchedSource = false;
+    for (const s of rule.sources) {
+      if (sanitizeSourceName(s) === envelope.source) {
+        matchedSource = true;
+        break;
+      }
+    }
+    if (!matchedSource) {
+      return { ok: false, reason: `source_mismatch:${envelope.source}` };
+    }
   }
   if (rule.sender_filter.trim()) {
     const sf = rule.sender_filter.trim().toLowerCase();
@@ -866,19 +921,19 @@ export function ruleMatchesConditions(
       return { ok: false, reason: 'sender_mismatch' };
     }
   }
-  const bodyLower = `${envelope.sender}\n${envelope.subject}\n${envelope.normalizedText}`.toLowerCase();
-  if (rule.include_keywords.length > 0) {
-    const hasAny = rule.include_keywords
-      .map((k) => k.trim().toLowerCase())
-      .filter(Boolean)
-      .every((kw) => bodyLower.includes(kw));
-    if (!hasAny) {
-      return { ok: false, reason: 'missing_include_keyword' };
+  if (rule.include_keywords.length > 0 || rule.exclude_keywords.length > 0) {
+    const bodyLower = `${envelope.sender}\n${envelope.subject}\n${envelope.normalizedText}`.toLowerCase();
+    for (const rawKw of rule.include_keywords) {
+      const kw = rawKw.trim().toLowerCase();
+      if (kw && !bodyLower.includes(kw)) {
+        return { ok: false, reason: 'missing_include_keyword' };
+      }
     }
-  }
-  for (const ex of rule.exclude_keywords.map((k) => k.trim().toLowerCase()).filter(Boolean)) {
-    if (bodyLower.includes(ex)) {
-      return { ok: false, reason: `excluded_keyword:${ex}` };
+    for (const rawEx of rule.exclude_keywords) {
+      const ex = rawEx.trim().toLowerCase();
+      if (ex && bodyLower.includes(ex)) {
+        return { ok: false, reason: `excluded_keyword:${ex}` };
+      }
     }
   }
   return { ok: true };
