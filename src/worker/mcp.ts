@@ -2410,10 +2410,10 @@ async function executeMcpTool(
               return { result: toolErr('sample_json không phải dữ liệu JSON hợp lệ') };
             }
           }
-          report = inspectCatalogPayload(parsedSample, nextMapping);
+          report = inspectCatalogPayload(parsedSample, nextMapping, 'sorted');
         } else if (targetUrl) {
           const rawPayload = await fetchRemoteCatalogPayload(targetUrl, keyRes.secret, allowLocal);
-          report = inspectCatalogPayload(rawPayload, nextMapping);
+          report = inspectCatalogPayload(rawPayload, nextMapping, 'sorted');
         } else if (args.url !== '') {
           return {
             result: toolErr('Chưa có catalog_api_url. Hãy truyền url hoặc sample_json để kiểm tra và ánh xạ cấu trúc.'),
