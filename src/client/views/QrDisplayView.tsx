@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Maximize2,
@@ -12,10 +12,11 @@ import {
   QrCode,
   Radio,
 } from 'lucide-react';
-import type { BankAccountRecord, CounterOrderDraft, TransactionRecord } from '../../shared/types';
+import type { CounterOrderDraft, TransactionRecord } from '../../shared/types';
 import { findBank, VIETQR_BANKS } from '../../shared/banks';
 import { formatVND, generateVietQRPayload } from '../../shared/vietqr';
 import { amountToVietnameseWords } from '../../shared/vn-speech';
+import { AccountLoadNotice, type ReceivingAccounts } from '../receiving-accounts';
 import { api } from '../api';
 import { CopyChip, useToast } from '../components/Toast';
 import type { RealtimeStatus } from '../realtime';
@@ -34,6 +35,7 @@ function normalizeMatchText(s: string): string {
 }
 
 export function QrDisplayView({
+  receivingAccounts,
   appTitle = 'Pay Personal',
   refreshTrigger = 0,
   realtimeStatus,
@@ -43,6 +45,7 @@ export function QrDisplayView({
   onPrintTransaction,
   onOpenSettings,
 }: {
+  receivingAccounts: ReceivingAccounts;
   appTitle?: string;
   refreshTrigger?: number;
   realtimeStatus: RealtimeStatus;
@@ -52,7 +55,7 @@ export function QrDisplayView({
   onPrintTransaction: (tx: TransactionRecord) => void;
   onOpenSettings?: (section?: SettingsSection) => void;
 }) {
-  const [accounts, setAccounts] = useState<BankAccountRecord[]>([]);
+  const { accounts, error: accountError } = receivingAccounts;
   const [selectedBankCode, setSelectedBankCode] = useState('TPB');
   const [accountNumber, setAccountNumber] = useState('');
   const [accountHolder, setAccountHolder] = useState('');
@@ -62,7 +65,7 @@ export function QrDisplayView({
   const [shopTitle, setShopTitle] = useState('');
   const [noteTitle, setNoteTitle] = useState('Quét mã VietQR để thanh toán');
   const [presetTags, setPresetTags] = useState<string[]>(DEFAULT_TAGS);
-  const [qrDataUrl, setQrDataUrl] = useState('');
+  const [qrImage, setQrImage] = useState({ payload: '', url: '' });
   const [isKioskOpen, setIsKioskOpen] = useState(false);
   const [wakeLockActive, setWakeLockActive] = useState(false);
   const [matchedTx, setMatchedTx] = useState<TransactionRecord | null>(null);
@@ -70,30 +73,37 @@ export function QrDisplayView({
   const kioskRef = useRef<HTMLDivElement>(null);
   const { notify } = useToast();
 
-  const loadConfig = useCallback(async () => {
-    try {
-      const [accRes, setRes] = await Promise.all([api.listBankAccounts(), api.getSettings()]);
-      const list = Array.isArray(accRes?.data) ? accRes.data : [];
-      setAccounts(list);
-      if (list.length > 0 && !initialOrder && (!accountNumber || !list.some((a) => a.account_number === accountNumber))) {
-        const def = list.find((a) => a.is_default) || list[0];
-        const pfx = def.default_prefix || 'DH';
-        setSelectedBankCode(def.bank_code);
-        setAccountNumber(def.account_number);
-        setAccountHolder(def.account_holder);
-        setPrefix(pfx);
-        setCustomContent(`${pfx}${Math.floor(1000 + Math.random() * 9000)}`);
-      }
+  useEffect(() => {
+    if (!accounts) return;
+    if (!accounts.length && !initialOrder) {
+      setAccountNumber('');
+      setAccountHolder('');
+    }
+    if (accounts.length > 0 && !initialOrder && (!accountNumber || !accounts.some((a) => a.bank_code === selectedBankCode && a.account_number === accountNumber))) {
+      const def = accounts.find((a) => a.is_default) || accounts[0];
+      const pfx = def.default_prefix || 'DH';
+      setSelectedBankCode(def.bank_code);
+      setAccountNumber(def.account_number);
+      setAccountHolder(def.account_holder);
+      setPrefix(pfx);
+      setCustomContent(`${pfx}${Math.floor(1000 + Math.random() * 9000)}`);
+    }
+  }, [accounts, accountNumber, selectedBankCode, initialOrder]);
+
+  useEffect(() => {
+    let active = true;
+    api.getSettings().then((setRes) => {
+      if (!active) return;
       const cfg = setRes?.data;
       if (cfg) {
         setShopTitle(cfg.shop_name?.trim() || '');
         setNoteTitle(cfg.qr_subtitle?.trim() || 'Quét mã VietQR để thanh toán');
         setPresetTags(cfg.qr_preset_tags?.length ? cfg.qr_preset_tags : DEFAULT_TAGS);
       }
-    } catch {
-      // non-fatal
-    }
-  }, [accountNumber, initialOrder]);
+    }).catch(() => { /* Local defaults are available before shop settings load. */ });
+    return () => { active = false; };
+  }, [refreshTrigger]);
+
 
   useEffect(() => {
     if (!initialOrder) return;
@@ -107,9 +117,6 @@ export function QrDisplayView({
     onConsumeInitialOrder?.();
   }, [initialOrder, notify, onConsumeInitialOrder]);
 
-  useEffect(() => {
-    void loadConfig();
-  }, [loadConfig, refreshTrigger]);
 
   // Keep counter screen awake automatically while displaying VietQR (important in standalone PWA)
   useEffect(() => {
@@ -177,19 +184,18 @@ export function QrDisplayView({
     }
   }, [activeBank, accountNumber, amount, customContent]);
 
+  const qrDataUrl = qrImage.payload === emvPayload ? qrImage.url : '';
+
   useEffect(() => {
-    if (!emvPayload) {
-      setQrDataUrl('');
-      return;
-    }
+    if (!emvPayload) return;
     let cancelled = false;
     void QRCode.toDataURL(emvPayload, {
       margin: 1,
       width: 360,
       color: { dark: '#0b1426', light: '#ffffff' },
     }).then((url) => {
-      if (!cancelled) setQrDataUrl(url);
-    });
+      if (!cancelled) setQrImage({ payload: emvPayload, url });
+    }).catch(() => { if (!cancelled) setQrImage({ payload: emvPayload, url: '' }); });
     return () => {
       cancelled = true;
     };
@@ -283,7 +289,7 @@ export function QrDisplayView({
         </div>
       </div>
 
-      {!emvPayload ? (
+      {!accounts ? <AccountLoadNotice error={accountError} /> : accounts.length && !accountNumber ? <AccountLoadNotice error={false} /> : !emvPayload ? (
         <div className="empty-state">
           <div className="empty-state-icon" aria-hidden="true">
             <QrCode size={22} />
@@ -426,7 +432,7 @@ export function QrDisplayView({
           </div>
 
           <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
-            {accounts.length > 0 ? (
+            {!accounts ? <AccountLoadNotice error={accountError} /> : accounts.length > 0 ? (
               <div className="field">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span className="field-label">Tài khoản nhận tiền (đã cấu hình sẵn)</span>
@@ -525,14 +531,15 @@ export function QrDisplayView({
                 </strong>
               </div>
               <input
-                type="number"
-                min={0}
-                step={1000}
+                type="text"
+                inputMode="numeric"
+                aria-label="Số tiền thanh toán"
+                placeholder="0"
                 className="input mono"
-                value={amount}
+                value={amount ? amount.toLocaleString('vi-VN') : ''}
                 onChange={(e) => {
                   setMatchedTx(null);
-                  setAmount(Math.max(0, Number(e.target.value)));
+                  setAmount(Number(e.target.value.replace(/\D/g, '').slice(0, 11)));
                 }}
               />
               {amount > 0 && (

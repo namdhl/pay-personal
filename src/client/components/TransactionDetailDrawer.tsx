@@ -855,44 +855,34 @@ export function TransactionDetailDrawer({
               {tx && (
                 <div style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   {!confirmDelete && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => beginEdit(tx)}
-                      >
-                        <Pencil size={14} aria-hidden="true" />
-                        <span>Sửa giao dịch</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() =>
-                          openBugReport({
-                            category: 'parser_mismatch',
-                            title: `Giao dịch ${tx.bank_code} tách sai thông tin`,
-                            sourceChannel: tx.source,
-                            sender: tx.bank_name,
-                            sampleText: tx.raw_data || tx.description || '',
-                            parsedSummary: JSON.stringify(
-                              {
-                                bank_code: tx.bank_code,
-                                transaction_type: tx.transaction_type,
-                                amount: tx.amount,
-                                order_id: tx.order_id,
-                                reference_code: tx.reference_code,
-                                account_number: tx.account_number,
-                              },
-                              null,
-                              2,
-                            ),
-                          })
-                        }
-                      >
-                        <Bug size={14} aria-hidden="true" />
-                        <span>Báo tách sai</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() =>
+                        openBugReport({
+                          category: 'parser_mismatch',
+                          title: `Giao dịch ${tx.bank_code} tách sai thông tin`,
+                          sourceChannel: tx.source,
+                          sender: tx.bank_name,
+                          sampleText: tx.raw_data || tx.description || '',
+                          parsedSummary: JSON.stringify(
+                            {
+                              bank_code: tx.bank_code,
+                              transaction_type: tx.transaction_type,
+                              amount: tx.amount,
+                              order_id: tx.order_id,
+                              reference_code: tx.reference_code,
+                              account_number: tx.account_number,
+                            },
+                            null,
+                            2,
+                          ),
+                        })
+                      }
+                    >
+                      <Bug size={14} aria-hidden="true" />
+                      <span>Báo tách sai</span>
+                    </button>
                   )}
                   {!confirmDelete ? (
                     <button

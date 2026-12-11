@@ -226,6 +226,12 @@ function aiProviderLabel(provider?: string): string {
 
 const DEFAULT_QR_TAGS = ['THANH TOAN', 'BAN 01', 'BAN 02', 'MANG VE'];
 
+function maskSessionIp(ip: string | null | undefined): string {
+  if (!ip) return '—';
+  if (ip.includes(':')) return `${ip.split(':')[0] || '0'}:…`;
+  return ip.replace(/\.[^.]+$/, '.•••');
+}
+
 function summarizeUserAgent(ua: string | null): string {
   if (!ua || !ua.trim()) return 'Trình duyệt không rõ';
   const browser = /Edg\//i.test(ua)
@@ -303,6 +309,7 @@ export function SettingsView({
   }, [initialSection]);
 
   // D1 Settings state
+  const [loadError, setLoadError] = useState(false);
   const [settings, setSettings] = useState<AppSettingsWithOtter | null>(null);
   const [shopName, setShopName] = useState('');
   const [shopPhone, setShopPhone] = useState('');
@@ -391,10 +398,8 @@ export function SettingsView({
   const [testingVoice, setTestingVoice] = useState(false);
 
   // Workers AI / Custom OpenAI Test state
-  const [aiTestSender, setAiTestSender] = useState('MoMo');
-  const [aiTestText, setAiTestText] = useState(
-    'Hóa đơn đã đến kỳ thanh toán Hóa đơn CTĐL Lâm Đồng (PC13EE0307424) tháng này của bạn là 284.416đ. Nếu chưa thanh toán, chạm để thanh toán ngay nhé!',
-  );
+  const [aiTestSender, setAiTestSender] = useState('');
+  const [aiTestText, setAiTestText] = useState('');
   const [testingAi, setTestingAi] = useState(false);
   const [aiTestResult, setAiTestResult] = useState<{
     ok: boolean;
@@ -483,6 +488,7 @@ export function SettingsView({
   };
 
   const load = useCallback(async () => {
+    setLoadError(false);
     try {
       const [settingsRes, accountsRes] = await Promise.all([
         api.getSettings(),
@@ -494,6 +500,7 @@ export function SettingsView({
         setNewMakeDefault(false);
       }
     } catch (err) {
+      setLoadError(true);
       notify(err instanceof Error ? err.message : 'Không thể tải trang cài đặt', 'error');
     }
   }, [notify]);
@@ -1259,6 +1266,14 @@ export function SettingsView({
 
   const defaultAcc = accounts.find((a) => a.is_default) ?? accounts[0] ?? null;
 
+  if (!settings) {
+    return <section className="panel panel-body">
+      <h1>Cài đặt cửa hàng</h1>
+      {loadError ? <button type="button" className="btn" onClick={() => void load()}>Tải lại cài đặt</button>
+        : <div className="skeleton load-placeholder" role="status" aria-label="Đang tải cài đặt" />}
+    </section>;
+  }
+
   return (
     <div>
       <header className="page-header">
@@ -1411,6 +1426,7 @@ export function SettingsView({
                           <span className="mono" style={{ fontSize: '13.5px', fontWeight: 600 }}>
                             {a.account_number}
                           </span>
+                          {/[a-z]/i.test(a.account_number) && <span className="badge badge-neutral">Bí danh tài khoản</span>}
                           <span className="badge badge-brand mono">{a.default_prefix}*</span>
                           {isDefault && (
                             <span className="badge badge-success">
@@ -1451,7 +1467,7 @@ export function SettingsView({
                               className="btn btn-sm btn-danger"
                               onClick={() => void handleDeleteAcc(a.id)}
                             >
-                              Xoá?
+                              {isDefault ? 'Xoá tài khoản mặc định?' : 'Xác nhận xoá'}
                             </button>
                             <button
                               type="button"
@@ -1496,11 +1512,12 @@ export function SettingsView({
                   <span className="field-label">Số tài khoản</span>
                   <input
                     className="input mono"
-                    placeholder="Nhập số tài khoản..."
+                    placeholder="Số tài khoản hoặc bí danh"
                     value={newAccNum}
                     onChange={(e) => setNewAccNum(e.target.value)}
                     required
                   />
+                  {/[a-z]/i.test(newAccNum) && <small>Kiểm tra bí danh này trong ứng dụng ngân hàng trước khi lưu.</small>}
                 </label>
               </div>
 
@@ -2826,7 +2843,7 @@ export function SettingsView({
                         type="button"
                         className="input-trailing-btn"
                         onClick={() => setShowTeleToken((v) => !v)}
-                        aria-label={showTeleToken ? 'Ẩn mã bot' : 'Hiện mã bot'}
+                        aria-label={showTeleToken ? 'Ẩn mã bot và Chat ID' : 'Hiện mã bot và Chat ID'}
                       >
                         {showTeleToken ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
                       </button>
@@ -2838,6 +2855,8 @@ export function SettingsView({
                     <input
                       className="input mono"
                       placeholder="VD: 987654321 hoặc -100123456789"
+                      type={showTeleToken ? 'text' : 'password'}
+                      autoComplete="off"
                       value={teleChatId}
                       onChange={(e) => setTeleChatId(e.target.value)}
                     />
@@ -3927,7 +3946,7 @@ export function SettingsView({
                                 </span>
                               </td>
                               <td className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
-                                {session.ip_address || '—'}
+                                {maskSessionIp(session.ip_address)}
                               </td>
                               <td className="mono" style={{ fontSize: '12.5px', color: 'var(--ink-secondary)' }}>
                                 {formatSessionTime(session.last_used_at)}
@@ -3984,6 +4003,8 @@ export function SettingsView({
                   <div className="copy-row">
                     <input
                       readOnly
+                      type="password"
+                      aria-label="Đường dẫn thu ngân"
                       className="input mono"
                       value={
                         settings?.staff_viewer_token
@@ -4249,22 +4270,7 @@ export function SettingsView({
           </>
         )}
 
-        {/* Save Bar (Sticky when dirty, works across all D1 settings tabs!) */}
-        <div
-          className={isDirty ? 'sticky-save-bar' : 'panel'}
-          style={
-            isDirty
-              ? undefined
-              : {
-                  padding: '13px 18px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                  flexWrap: 'wrap',
-                }
-          }
-        >
+        <div className="sticky-save-bar">
           <span
             style={{
               fontSize: '13px',

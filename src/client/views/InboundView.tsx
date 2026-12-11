@@ -30,6 +30,7 @@ import type {
   TransactionRecord,
 } from '../../shared/types';
 import { DEFAULT_AUTHORIZED_EMAIL_SENDERS } from '../../shared/banks';
+import { mailPreview } from '../../shared/mail';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { ReceiptVisionChecker } from '../components/ReceiptVisionChecker';
@@ -98,7 +99,7 @@ const IPHONE_SHORTCUT_SCREENSHOTS: IphoneShortcutScreenshot[] = [
     alt: 'Ảnh cấu hình Phím tắt iPhone mẫu nhận thông báo từ ứng dụng ngân hàng TPBank Mobile',
     title: 'Mẫu 1: Thông báo App Ngân hàng (TPBank Mobile)',
     caption:
-      'Kích hoạt khi nhận thông báo từ TPBank Mobile (bật Tự động hóa, tắt Thông báo), gửi POST dạng Biểu mẫu gồm title = Iphone và message = biến Thông báo.',
+      'Kích hoạt khi nhận thông báo từ TPBank Mobile (bật Tự động hóa, tắt Thông báo), gửi POST dạng Biểu mẫu gồm title = iPhone và message = biến Thông báo.',
   },
   {
     src: '/hd-cau-hinh-nhan-thong-bao-iphone.png',
@@ -707,7 +708,7 @@ export function InboundView({
                       <strong>Điền khóa bảo mật &amp; nội dung biểu mẫu:</strong> Mở mục <strong>Tiêu đề</strong>, thêm dòng{' '}
                       <code className="mono">X-Api-Key</code> rồi dán mã ở ô số 2 phía trên. Ở mục{' '}
                       <strong>Yêu cầu nội dung</strong>, chọn <strong>Biểu mẫu</strong> và thêm 2 trường văn bản:{' '}
-                      <code className="mono">title</code> điền <code className="mono">Iphone</code> và{' '}
+                      <code className="mono">title</code> điền <code className="mono">iPhone</code> và{' '}
                       <code className="mono">message</code> chọn biến <strong>Thông báo</strong>.
                     </li>
                   </ol>
@@ -747,7 +748,7 @@ export function InboundView({
                         <td>Văn bản</td>
                         <td><CopyChip value="title" label="khóa title" /></td>
                         <td>
-                          Gõ <code className="mono">Iphone</code>{' '}
+                          Gõ <code className="mono">iPhone</code>{' '}
                           <span style={{ color: 'var(--ink-muted)' }}>(hoặc tên máy như iPhone Quầy 1; bỏ trống vẫn tự nhận)</span>
                         </td>
                       </tr>
@@ -1812,7 +1813,7 @@ export function InboundView({
                           </span>
                           <strong style={{ fontSize: '13px' }}>{ev.sender || '—'}</strong>
                         </div>
-                        <div className="mobile-tx-desc">{ev.preview || friendlyEventExplanation(ev)}</div>
+                        <div className="mobile-tx-desc">{(ev.channel === 'email' ? mailPreview(ev) : ev.preview) || friendlyEventExplanation(ev)}</div>
                         <div className="mobile-tx-meta mono">
                           <span>{dt.time} · {dt.date}</span>
                         </div>
@@ -1892,7 +1893,7 @@ export function InboundView({
                                 maxWidth: 370,
                               }}
                             >
-                              {ev.preview || <span style={{ color: 'var(--ink-muted)' }}>(Không có nội dung văn bản)</span>}
+                              {(ev.channel === 'email' ? mailPreview(ev) : ev.preview) || <span style={{ color: 'var(--ink-muted)' }}>(Không có nội dung văn bản)</span>}
                             </div>
                           </td>
                           <td>

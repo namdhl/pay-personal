@@ -1,21 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Bug, Mail, RefreshCw, Search } from 'lucide-react';
-import type { StoredMail } from '../../shared/mail';
+import { DEFAULT_AUTHORIZED_EMAIL_SENDERS } from '../../shared/banks';
+import { mailPreview, type StoredMail } from '../../shared/mail';
 import type { InboundEventRecord } from '../../shared/types';
 import { api } from '../api';
 import { CopyButton, CopyChip } from '../components/Toast';
 import { openBugReport } from '../error-tracker';
 import { formatShortDateTime, isTrustedGoogleConfirmUrl, StatusBadge } from './DashboardView';
-
-function snippet(ev: InboundEventRecord): string {
-  let raw = (ev.preview || '').trim();
-  const subject = (ev.subject || '').trim();
-  if (subject && raw.startsWith(`[${subject}]`)) {
-    raw = raw.slice(subject.length + 2).trim();
-  }
-  raw = raw.replace(/^\[[^\]]{0,180}\]\s*/, '').trim();
-  return raw || subject || 'Không có đoạn xem trước';
-}
 
 function matchesQuery(ev: InboundEventRecord, query: string): boolean {
   if (!query) return true;
@@ -43,6 +34,7 @@ export function MailboxView({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('bank');
   const [status, setStatus] = useState('');
   const [detail, setDetail] = useState<InboundEventRecord | null>(null);
   const [mail, setMail] = useState<StoredMail | null>(null);
@@ -100,8 +92,14 @@ export function MailboxView({
 
   const normalizedQuery = query.trim().toLowerCase();
   const visible = useMemo(
-    () => events.filter((ev) => (!status || ev.status === status) && matchesQuery(ev, normalizedQuery)),
-    [events, status, normalizedQuery],
+    () => events.filter((ev) => {
+      const sender = (ev.sender?.match(/<([^>]+)>/)?.[1] || ev.sender || '').trim().toLowerCase();
+      const bankMail = !!ev.transaction_id || ev.status === 'processed' || ev.status === 'duplicate'
+        || DEFAULT_AUTHORIZED_EMAIL_SENDERS.includes(sender);
+      return (category === 'all' || (category === 'bank') === bankMail)
+        && (!status || ev.status === status) && matchesQuery(ev, normalizedQuery);
+    }),
+    [events, category, status, normalizedQuery],
   );
 
   const bodyText = mail?.text?.trim() || detail?.preview?.trim() || '';
@@ -138,6 +136,11 @@ export function MailboxView({
               aria-label="Tìm trong hộp thư"
             />
           </label>
+          <select className="select" aria-label="Loại thư" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="bank">Thư ngân hàng</option>
+            <option value="other">Thư khác</option>
+            <option value="all">Tất cả thư</option>
+          </select>
           <select
             className="select"
             aria-label="Lọc trạng thái thư"
@@ -149,7 +152,7 @@ export function MailboxView({
             <option value="duplicate">Trùng lặp</option>
             <option value="forward_confirmation">Duyệt Gmail</option>
             <option value="rejected_spoof">Thư lạ bị chặn</option>
-            <option value="skipped">Bỏ qua</option>
+            <option value="skipped">Đã bỏ qua (không ghi sổ)</option>
           </select>
           <button type="button" className="btn btn-sm" onClick={() => void loadMailbox()} disabled={loading}>
             <RefreshCw size={13} className={loading ? 'spin-icon' : ''} aria-hidden="true" />
@@ -195,7 +198,7 @@ export function MailboxView({
               {visible.length === 0 ? (
                 <div className="empty-state" style={{ padding: '28px 16px' }}>
                   <h3>Không có thư khớp bộ lọc</h3>
-                  <p>Thử từ khóa khác hoặc chọn lại trạng thái.</p>
+                  <p>Thử từ khoá khác hoặc chọn Tất cả thư.</p>
                 </div>
               ) : (
                 visible.map((ev) => {
@@ -215,8 +218,8 @@ export function MailboxView({
                           {dt.date} {dt.time}
                         </time>
                       </div>
-                      <div className="mail-item-subject">{ev.subject || snippet(ev)}</div>
-                      <div className="mail-item-snippet">{snippet(ev)}</div>
+                      <div className="mail-item-subject">{ev.subject || mailPreview(ev)}</div>
+                      <div className="mail-item-snippet">{mailPreview(ev)}</div>
                       <div className="mail-item-meta">
                         <StatusBadge status={ev.status} pendingLabel="Đang xử lý" />
                         {ev.transaction_id ? <span className="badge badge-success mono">GD #{ev.transaction_id}</span> : null}
