@@ -67,6 +67,13 @@ export function redactSettingsForClient(settings: AppSettings): AppSettings {
 }
 
 const initializedDbs = new WeakSet<object>();
+const inFlightSchemaPromises = new WeakMap<object, Promise<void>>();
+const dashboardCache = new WeakMap<D1Database, { value?: DashboardSummary; expiresAt: number }>();
+
+export function invalidateDashboardCache(db: D1Database): void {
+  dashboardCache.delete(db);
+}
+
 const ftsAvailableDbs = new WeakSet<object>();
 
 export const TX_SUMMARY_COLUMNS =
@@ -85,6 +92,7 @@ function getEnvSignature(env: Env): string {
 /** Invalidate cached bank accounts list for a D1 instance after mutation. */
 export function invalidateBankAccountsCache(db: D1Database): void {
   bankAccountsCache.delete(db as unknown as object);
+  invalidateDashboardCache(db);
 }
 
 /** Invalidate in-isolate micro-caches for settings and runtime secrets on a D1 instance. */
@@ -93,6 +101,7 @@ export function invalidateSettingsCache(db: D1Database): void {
   secretsCache.delete(db as unknown as object);
   universalParserCache.delete(db as unknown as object);
   bankAccountsCache.delete(db as unknown as object);
+  invalidateDashboardCache(db);
 }
 
 /** Whether FTS5 full-text search is active on the given D1 instance. */
@@ -487,7 +496,17 @@ export async function consumeActionRateLimit(
 export async function ensureSchema(db: D1Database): Promise<void> {
   const dbKey = db as unknown as object;
   if (initializedDbs.has(dbKey)) return;
+  const existingPromise = inFlightSchemaPromises.get(dbKey);
+  if (existingPromise) return existingPromise;
 
+  const initPromise = runEnsureSchema(db, dbKey).finally(() => {
+    inFlightSchemaPromises.delete(dbKey);
+  });
+  inFlightSchemaPromises.set(dbKey, initPromise);
+  return initPromise;
+}
+
+async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   // Ensure older mcp_oauth_tokens tables have previous_refresh_token_hash before creating idx_mcp_oauth_tokens_prev_rt
   const oauthInfo = await db.prepare('PRAGMA table_info(mcp_oauth_tokens)').all<{ name: string }>();
   if (oauthInfo.results.length > 0 && !oauthInfo.results.some((r) => String(r.name) === 'previous_refresh_token_hash')) {
@@ -1061,6 +1080,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     telegram_bot_token: map.get('telegram_bot_token') || '',
     telegram_chat_id: map.get('telegram_chat_id') || '',
     telegram_enabled: map.get('telegram_enabled') === 'true',
+    ai_fallback_telegram_notify: map.get('ai_fallback_telegram_notify') === 'true',
     ai_fallback_enabled: map.has('ai_fallback_enabled')
       ? map.get('ai_fallback_enabled') === 'true'
       : true,
@@ -1183,6 +1203,10 @@ export async function updateSettings(
       throw new Error('Telegram Chat ID không hợp lệ');
     }
     entries.push(['telegram_chat_id', patch.telegram_chat_id.trim()]);
+  }
+  if (patch.ai_fallback_telegram_notify !== undefined) {
+    if (typeof patch.ai_fallback_telegram_notify !== 'boolean') throw new Error('Tuỳ chọn cảnh báo AI không hợp lệ');
+    entries.push(['ai_fallback_telegram_notify', String(patch.ai_fallback_telegram_notify)]);
   }
   if (patch.telegram_enabled !== undefined) {
     entries.push(['telegram_enabled', patch.telegram_enabled ? 'true' : 'false']);
@@ -1866,6 +1890,7 @@ export async function updateTransaction(
     )
     .run();
 
+  invalidateDashboardCache(db);
   const updatedLinks: PaymentLinkRecord[] = [];
   const nextTx: TransactionRecord = {
     ...existing,
@@ -2071,6 +2096,14 @@ function resolveAccountSummaryEntry(
 export async function getDashboardSummary(db: D1Database): Promise<DashboardSummary> {
   await ensureSchema(db);
   const now = new Date();
+  const cached = dashboardCache.get(db);
+  if (cached?.value && cached.expiresAt > now.getTime()) return cached.value;
+  // Eviction during the batch detaches this entry so a late read cannot undo a write.
+  const midnight = 86_400_000 - ((now.getTime() + 7 * 3_600_000) % 86_400_000);
+  const entry: { value?: DashboardSummary; expiresAt: number } = {
+    expiresAt: now.getTime() + Math.min(CACHE_TTL_MS, midnight),
+  };
+  dashboardCache.set(db, entry);
   const todayVn = getVietnamDateString(now);
   const sevenDaysAgo = new Date(now.getTime() - 6 * 24 * 3600 * 1000);
   const sevenDaysYmd = getVietnamDateString(sevenDaysAgo);
@@ -2240,7 +2273,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
   const whDenom = whOk + whFail;
   const successRate = whDenom > 0 ? Math.round((whOk / whDenom) * 100) : 100;
 
-  return {
+  entry.value = {
     today_credit: todayCredit,
     today_debit: todayDebit,
     today_count: todayCount,
@@ -2254,6 +2287,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
     recent_transactions: recentTxs,
     account_summaries: Array.from(accSummaryMap.values()),
   };
+  return entry.value;
 }
 
 export async function listWebhooks(db: D1Database, onlyActive = false): Promise<WebhookRule[]> {
@@ -2326,6 +2360,7 @@ export async function createWebhook(db: D1Database, input: Partial<WebhookRule>)
       now,
     )
     .run();
+  invalidateDashboardCache(db);
   const created = await getWebhookById(db, Number(res.meta.last_row_id));
   if (!created) throw new Error('Không thể tạo webhook');
   return created;
@@ -2426,6 +2461,7 @@ export async function updateWebhook(
     )
     .run();
 
+  invalidateDashboardCache(db);
   return getWebhookById(db, id);
 }
 
@@ -2834,6 +2870,7 @@ export async function reconcilePaymentLinkForTransaction(
       .bind(mappedLink.order_code, tx.id)
       .run()
       .catch(() => {});
+    invalidateDashboardCache(db);
     tx.order_id = mappedLink.order_code;
   }
   return mappedLink;

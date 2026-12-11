@@ -6,7 +6,7 @@ import type {
 } from '../shared/types';
 import { formatVND } from '../shared/vietqr';
 import { hmacSha256Hex } from './crypto';
-import { getWebhookById, listWebhooks, mapDeliveryRow } from './db';
+import { getWebhookById, invalidateDashboardCache, listWebhooks, mapDeliveryRow } from './db';
 
 const RETRY_DELAYS_SECONDS = [0, 5, 15, 45, 120, 300, 480, 780] as const;
 const MAX_ATTEMPTS = 8;
@@ -429,6 +429,7 @@ export async function recomputeTransactionWebhookStatus(
     .prepare('UPDATE transactions SET webhook_status = ? WHERE id = ?')
     .bind(nextStatus, transactionId)
     .run();
+  invalidateDashboardCache(db);
   return nextStatus;
 }
 
@@ -647,6 +648,7 @@ export async function dispatchWebhooksForTransaction(
   })();
 
   const [, webhookRes] = await Promise.allSettled([telegramPromise, webhookWork]);
+  invalidateDashboardCache(db);
   if (webhookRes.status === 'rejected') throw webhookRes.reason;
   return webhookRes.value;
 }
@@ -695,7 +697,7 @@ export async function retryDueDeliveries(
   const nowIso = new Date().toISOString();
   const { results } = await db
     .prepare(
-      "SELECT id, transaction_id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at ASC LIMIT 25",
+      "SELECT id, transaction_id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at ASC LIMIT 15",
     )
     .bind(nowIso)
     .all<{ id: number; transaction_id: number | null }>();

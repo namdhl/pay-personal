@@ -91,6 +91,7 @@ import {
   getUniversalParserConfig,
   getWebhookById,
   invalidateBankAccountsCache,
+  invalidateDashboardCache,
   listBankAccounts,
   listDeliveries,
   listInboundEvents,
@@ -1924,6 +1925,7 @@ async function executeMcpTool(
 
         const payloadVal = hasPayloadObj ? args.payload : text;
         const evalRes = await evaluateNotificationPipeline({
+          waitUntil,
           db: env.DB,
           env,
           payload: payloadVal,
@@ -2286,6 +2288,7 @@ async function executeMcpTool(
             env.DB.prepare('DELETE FROM webhook_deliveries WHERE webhook_id = ?').bind(id),
             env.DB.prepare('DELETE FROM webhooks WHERE id = ?').bind(id),
           ]);
+          invalidateDashboardCache(env.DB);
           return { result: toolOk({ deleted_webhook_id: id }) };
         }
         if (action === 'test') {
@@ -3169,6 +3172,7 @@ async function executeMcpTool(
           const rateErr = await enforceMcpAiRateLimit(env.DB, clientIp);
           if (rateErr) return { result: rateErr };
           const evalRes = await evaluateNotificationPipeline({
+            waitUntil,
             db: env.DB,
             env,
             payload: text,
@@ -3207,6 +3211,7 @@ async function executeMcpTool(
           if (rateErr) return { result: rateErr };
           const ownerId = sanitizeOwnerId(typeof args.owner_id === 'string' ? args.owner_id : 'default');
           const gen = await generateRegexRuleWithWorkersAi({
+            waitUntil,
             ai: env.AI,
             settings,
             allowLocal,

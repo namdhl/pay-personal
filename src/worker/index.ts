@@ -80,6 +80,7 @@ import {
   invalidateBankAccountsCache,
   isFtsAvailable,
   listActiveAdminSessions,
+  invalidateDashboardCache,
   listBankAccounts,
   listDeliveries,
   listInboundEvents,
@@ -2118,6 +2119,7 @@ async function handleVisionVerifyReceipt(params: {
         );
       }
       await env.DB.batch(statements);
+      invalidateDashboardCache(env.DB);
     }
     return json({ ok: true, deleted: ids.length });
   }
@@ -2188,6 +2190,7 @@ async function handleVisionVerifyReceipt(params: {
         env.DB.prepare('DELETE FROM webhook_deliveries WHERE transaction_id = ?').bind(txId),
         env.DB.prepare('DELETE FROM transactions WHERE id = ?').bind(txId),
       ]);
+      invalidateDashboardCache(env.DB);
       return json({ ok: true });
     }
     if (method === 'POST' && action === 'retry') {
@@ -2234,6 +2237,7 @@ async function handleVisionVerifyReceipt(params: {
       .prepare("UPDATE inbound_events SET status = 'confirmed' WHERE id = ?")
       .bind(Number(dismissMatch[1]))
       .run();
+    invalidateDashboardCache(env.DB);
     return json({ ok: true });
   }
 
@@ -2299,6 +2303,7 @@ async function handleVisionVerifyReceipt(params: {
         env.DB.prepare('DELETE FROM webhook_deliveries WHERE webhook_id = ?').bind(whId),
         env.DB.prepare('DELETE FROM webhooks WHERE id = ?').bind(whId),
       ]);
+      invalidateDashboardCache(env.DB);
       return json({ ok: true });
     }
     if (method === 'POST' && sub === 'test') {
@@ -2782,6 +2787,7 @@ async function handleVisionVerifyReceipt(params: {
         ai_custom_text_model?: string;
         ai_custom_vision_model?: string;
         ai_workers_fallback?: boolean;
+        ai_fallback_telegram_notify?: boolean;
       };
     }>(request, 32 * 1024);
 
@@ -2832,6 +2838,8 @@ async function handleVisionVerifyReceipt(params: {
         ai_custom_api_key: resolvedKey,
         ai_custom_text_model: nextTextModel,
         ai_custom_vision_model: nextVisionModel,
+        ai_fallback_telegram_notify: typeof draft.ai_fallback_telegram_notify === 'boolean'
+          ? draft.ai_fallback_telegram_notify : settings.ai_fallback_telegram_notify,
         ai_workers_fallback:
           typeof draft.ai_workers_fallback === 'boolean' ? draft.ai_workers_fallback : settings.ai_workers_fallback,
       };
@@ -2865,6 +2873,7 @@ async function handleVisionVerifyReceipt(params: {
 
     const t0 = Date.now();
     const aiRes = await classifyWithWorkersAi({
+      waitUntil,
       ai: env.AI,
       model: effectiveSettings.ai_model,
       settings: effectiveSettings,
@@ -3010,6 +3019,7 @@ async function handleVisionVerifyReceipt(params: {
           shouldInvokeAiFallback(initialParsed, wpSubject || '', freeText)
             ? (
                 await classifyWithWorkersAi({
+                  waitUntil,
                   ai: env.AI,
                   model: settings.ai_model,
                   settings,
@@ -3468,6 +3478,7 @@ async function handleVisionVerifyReceipt(params: {
     }
 
     const evalRes = await evaluateNotificationPipeline({
+      waitUntil,
       db: env.DB,
       env,
       payload: payloadVal,
@@ -3520,6 +3531,7 @@ async function handleVisionVerifyReceipt(params: {
     const ownerId = resolveParserOwner(adminAuth, url, body.owner_id);
     const settings = await getSettings(env.DB, env);
     const gen = await generateRegexRuleWithWorkersAi({
+      waitUntil,
       ai: env.AI,
       settings,
       allowLocal,
