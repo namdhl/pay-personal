@@ -8,6 +8,7 @@ import { api } from '../api';
 import { speakVietnamese, unlockAudioEngine } from '../audio';
 import { openBugReport } from '../error-tracker';
 import { loadVoicePrefs } from '../realtime';
+import { TransactionDebtPanel } from './TransactionDebtPanel';
 import { CopyButton, CopyChip, useToast } from './Toast';
 import { BankBadge, formatShortDateTime, StatusBadge } from '../views/DashboardView';
 
@@ -353,7 +354,7 @@ export function TransactionDetailDrawer({
                     {dt?.date} · {dt?.time}
                   </span>
                   <span>
-                    Nhận từ: <strong>{tx.source === 'email' ? 'Email ngân hàng' : 'Thông báo điện thoại'}</strong>
+                    Nhận từ: <strong>{tx.source === 'debt' ? 'Sổ vay nợ' : tx.source === 'email' ? 'Email ngân hàng' : 'Thông báo điện thoại'}</strong>
                   </span>
                 </div>
               </div>
@@ -695,6 +696,8 @@ export function TransactionDetailDrawer({
                   </div>
                 )}
               </div>
+
+              <TransactionDebtPanel key={tx.id} transaction={tx} onChanged={onChanged} />
 
               {/* Outbound Webhook Delivery Timeline */}
               <div>

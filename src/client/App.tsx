@@ -4,6 +4,7 @@ import {
   ListOrdered,
   Inbox,
   Mail,
+  HandCoins,
   Webhook,
   QrCode,
   Settings,
@@ -90,6 +91,7 @@ const UniversalParserView = lazy(() =>
 const MailboxView = lazy(() =>
   import('./views/MailboxView').then((m) => ({ default: m.MailboxView })),
 );
+const DebtsView = lazy(() => import('./views/DebtsView'));
 const WebhooksView = lazy(() =>
   import('./views/WebhooksView').then((m) => ({ default: m.WebhooksView })),
 );
@@ -135,6 +137,7 @@ export type ActiveTab =
   | 'inbound'
   | 'parser'
   | 'mailbox'
+  | 'debts'
   | 'webhooks'
   | 'mcp'
   | 'settings';
@@ -150,6 +153,7 @@ const VALID_TABS: readonly ActiveTab[] = [
   'inbound',
   'parser',
   'mailbox',
+  'debts',
   'webhooks',
   'mcp',
   'settings',
@@ -166,6 +170,7 @@ const TAB_META: Record<ActiveTab, { label: string; shortDesc: string }> = {
   inbound: { label: 'Kết nối nhận tin', shortDesc: 'Nhận tin báo tiền từ iPhone, Android hoặc Email ngân hàng' },
   parser: { label: 'Quy tắc tách tin', shortDesc: 'Tạo và kiểm tra quy tắc nhận biết giao dịch trong thông báo ngân hàng' },
   mailbox: { label: 'Hộp thư đến', shortDesc: 'Đọc lại email ngân hàng và thư xác nhận vừa gửi vào' },
+  debts: { label: 'Sổ vay nợ', shortDesc: 'Theo dõi khoản cho vay, đi vay và lịch trả nợ' },
   webhooks: { label: 'Báo đơn tự động', shortDesc: 'Gửi báo đơn tự động và kết nối phần mềm bán hàng' },
   mcp: { label: 'Trợ lý AI quản lý', shortDesc: 'Cho phép trợ lý AI xem sổ thu chi, kiểm tra đơn & tạo mã QR' },
   settings: {
@@ -557,6 +562,7 @@ function WorkspaceShell() {
         { key: 'transactions', label: 'Lịch sử giao dịch', icon: <ListOrdered size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'inbound', label: 'Kết nối nhận tin', icon: <Inbox size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'mailbox', label: 'Hộp thư đến', icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" /> },
+        { key: 'debts', label: 'Sổ vay nợ', icon: <HandCoins size={16} strokeWidth={1.85} aria-hidden="true" /> },
         { key: 'webhooks', label: 'Báo đơn tự động', icon: <Webhook size={16} strokeWidth={1.85} aria-hidden="true" /> },
       ],
     },
@@ -875,6 +881,16 @@ function WorkspaceShell() {
                 onSelectMail={(id) => openMailbox(id)}
                 onInspectTransaction={(id) => setInspectTxId(id)}
                 onNavigate={navigate}
+              />
+            )}
+            {tab === 'debts' && (
+              <DebtsView
+                refreshTrigger={refreshTick}
+                onTransactionCreated={() => {
+                  setRefreshTick((n) => n + 1);
+                  setLastSyncClock(formatClock(new Date()));
+                }}
+                onOpenSettings={(section) => openSettings(section)}
               />
             )}
             {tab === 'webhooks' && <WebhooksView refreshTrigger={refreshTick} />}
