@@ -1,3 +1,4 @@
+import { ManualTransaction } from '../components/ManualTransaction';
 import { TagFilters, TagBadges } from '../components/TransactionTags';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -17,9 +18,10 @@ import { VIETQR_BANKS } from '../../shared/banks';
 import { formatVND } from '../../shared/vietqr';
 import { api } from '../api';
 import { CopyChip, useToast } from '../components/Toast';
-import { BankBadge, formatShortDateTime, StatusBadge } from './DashboardView';
+import { BankBadge, formatShortDateTime, StatusBadge, transactionSourceLabel } from './DashboardView';
 
 interface TransactionsViewProps {
+  onChanged: () => void;
   onInspectTransaction: (id: number) => void;
   refreshTrigger: number;
 }
@@ -31,7 +33,7 @@ function isoDateOffset(daysOffset: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function TransactionsView({ onInspectTransaction, refreshTrigger }: TransactionsViewProps) {
+export function TransactionsView({ onChanged, onInspectTransaction, refreshTrigger }: TransactionsViewProps) {
   const [items, setItems] = useState<TransactionRecord[]>([]);
   const [total, setTotal] = useState(0);
   const latestRequest = useRef(0);
@@ -169,7 +171,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
       notify(`Đã xoá ${selectedIds.length} giao dịch`);
       setSelectedIds([]);
       setConfirmBulkDelete(false);
-      void load();
+      onChanged();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Xoá giao dịch thất bại', 'error');
     } finally {
@@ -212,11 +214,17 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </p>
         </div>
         <div className="header-actions">
+          <ManualTransaction onCreated={() => {
+            setSelectedIds([]);
+            setConfirmBulkDelete(false);
+            setPage(1);
+            onChanged();
+          }} />
           <button type="button" className="btn" onClick={() => void handleExport()} disabled={exporting}>
             <Download size={15} aria-hidden="true" />
             <span>{exporting ? 'Đang xuất...' : 'Tải bảng kê Excel'}</span>
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => void load()} disabled={loading}>
+          <button type="button" className="btn" onClick={() => void load()} disabled={loading}>
             <RefreshCw size={15} className={loading ? 'spin-icon' : ''} aria-hidden="true" />
             <span>Làm mới</span>
           </button>
@@ -328,7 +336,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                 }}
               >
                 <option value="">Tất cả ngân hàng</option>
-                {VIETQR_BANKS.slice(0, 24).map((b) => (
+                <option value="CASH">Tiền mặt</option>
+                {VIETQR_BANKS.map((b) => (
                   <option key={b.code} value={b.code}>
                     {b.shortName} ({b.code})
                   </option>
@@ -348,6 +357,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
               >
                 <option value="">Mọi nguồn</option>
                 <option value="webhook">Điện thoại</option>
+                <option value="manual">Ghi tay</option>
                 <option value="debt">Sổ vay nợ</option>
                 <option value="email">Email ngân hàng</option>
               </select>
@@ -708,7 +718,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                         </td>
                         <td>
                           <span className="badge badge-neutral">
-                            {tx.source === 'debt' ? 'Sổ vay nợ' : tx.source === 'email' ? 'Email' : 'Điện thoại'}
+                            {transactionSourceLabel(tx.source)}
                           </span>
                         </td>
                         {showStatus && <td><StatusBadge status={tx.webhook_status} /></td>}
