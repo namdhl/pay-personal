@@ -1,3 +1,4 @@
+import { TagFilters, TagBadges } from '../components/TransactionTags';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
@@ -41,6 +42,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
 
   const [period, setPeriod] = useState<QuickPeriod>('all');
   const [search, setSearch] = useState('');
+  const [tagId, setTagId] = useState('');
+  const [visibility, setVisibility] = useState('');
   const [bankCode, setBankCode] = useState('');
   const [txType, setTxType] = useState('');
   const [source, setSource] = useState('');
@@ -62,6 +65,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
         page,
         limit: pageSize,
         search: search || undefined,
+        tag_id: tagId || undefined,
+        report_visibility: visibility || undefined,
         bank_code: bankCode || undefined,
         type: txType || undefined,
         source: source || undefined,
@@ -78,12 +83,14 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     } finally {
       if (request === latestRequest.current) setLoading(false);
     }
-  }, [pageSize, page, search, bankCode, txType, source, whStatus, dateFrom, dateTo, notify]);
+  }, [pageSize, page, search, bankCode, txType, source, whStatus, dateFrom, dateTo, tagId, visibility, notify]);
 
   useEffect(() => {
     void load();
     return () => { latestRequest.current++; };
   }, [load, refreshTrigger]);
+
+  useEffect(() => { setSelectedIds([]); setConfirmBulkDelete(false); }, [load]);
 
   const applyPeriod = (next: Exclude<QuickPeriod, 'custom'>) => {
     setPeriod(next);
@@ -105,6 +112,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   };
 
   const resetFilters = () => {
+    setTagId('');
+    setVisibility('');
     setSearch('');
     setBankCode('');
     setTxType('');
@@ -121,6 +130,8 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
     try {
       await api.exportTransactionsCsv({
         search: search || undefined,
+        tag_id: tagId || undefined,
+        report_visibility: visibility || undefined,
         bank_code: bankCode || undefined,
         type: txType || undefined,
         source: source || undefined,
@@ -179,7 +190,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
   const advancedFilterCount = [bankCode, source, whStatus, period === 'custom' ? dateFrom || dateTo : ''].filter(
     Boolean,
   ).length;
-  const hasFilters = Boolean(search || bankCode || txType || source || whStatus || dateFrom || dateTo);
+  const hasFilters = Boolean(tagId || visibility || search || bankCode || txType || source || whStatus || dateFrom || dateTo);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const showStatus = items.some((tx) => tx.webhook_status !== 'no_endpoint');
   const allChecked = items.length > 0 && items.every((t) => selectedIds.includes(t.id));
@@ -390,6 +401,10 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
           </div>
         )}
 
+        <TagFilters refresh={refreshTrigger} filter={tagId} visibility={visibility} selected={selectedIds}
+          onFilter={(tag, visible) => { setTagId(tag); setVisibility(visible); setPage(1); }}
+          onChanged={() => { setSelectedIds([]); void load(); }} />
+
         {/* Subtotals Summary Strip */}
         {items.length > 0 && (
           <div
@@ -563,6 +578,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                         <BankBadge code={tx.bank_code} name={tx.bank_name} />
                         {tx.order_id && <CopyChip value={tx.order_id} label="mã đơn" stopPropagation />}
                       </div>
+                      <TagBadges tx={tx} />
                       <div className="mobile-tx-desc">{tx.description || 'Không có nội dung'}</div>
                       <div className="mobile-tx-meta mono">
                         <span>{dt.time.slice(0, 5)} · {dt.date}</span>
@@ -681,6 +697,7 @@ export function TransactionsView({ onInspectTransaction, refreshTrigger }: Trans
                             >
                               {tx.description || '—'}
                             </span>
+                            <TagBadges tx={tx} />
                           </div>
                         </td>
                         <td className="align-right">

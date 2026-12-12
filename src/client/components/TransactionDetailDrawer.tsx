@@ -8,6 +8,7 @@ import { api } from '../api';
 import { speakVietnamese, unlockAudioEngine } from '../audio';
 import { openBugReport } from '../error-tracker';
 import { loadVoicePrefs } from '../realtime';
+import { TransactionTags } from './TransactionTags';
 import { TransactionDebtPanel } from './TransactionDebtPanel';
 import { CopyButton, CopyChip, useToast } from './Toast';
 import { BankBadge, formatShortDateTime, StatusBadge } from '../views/DashboardView';
@@ -697,6 +698,7 @@ export function TransactionDetailDrawer({
                 )}
               </div>
 
+              <TransactionTags key={tx.id} tx={tx} onChanged={onChanged} />
               <TransactionDebtPanel key={tx.id} transaction={tx} onChanged={onChanged} />
 
               {/* Outbound Webhook Delivery Timeline */}

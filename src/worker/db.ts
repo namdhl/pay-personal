@@ -1,3 +1,4 @@
+import { normalizeReportExcludeRules } from '../shared/report-exclude';
 import type {
   AccountBalanceSummary,
   AdminAuthMethod,
@@ -77,7 +78,10 @@ export function invalidateDashboardCache(db: D1Database): void {
 const ftsAvailableDbs = new WeakSet<object>();
 
 export const TX_SUMMARY_COLUMNS =
-  'id, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, balance_after, source, webhook_status, created_at';
+  'id, order_id, reference_code, amount, bank_code, bank_name, account_number, sender_name, transaction_type, transaction_date, description, balance_after, source, webhook_status, exclude_from_report, created_at';
+const TAGS = `(SELECT json_group_array(json_object('id',g.id,'name',g.name,'color',g.color,'created_at',g.created_at))
+    FROM transaction_tag_links l JOIN transaction_tags g ON g.id=l.tag_id
+    WHERE l.transaction_id=transactions.id) AS tags_json`;
 
 const CACHE_TTL_MS = 5000;
 const settingsCache = new WeakMap<object, Map<string, { value: AppSettings; expiresAt: number }>>();
@@ -292,6 +296,21 @@ const BOOTSTRAP_STATEMENTS = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_active ON admin_sessions(revoked_at, expires_at)`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_lookup ON admin_sessions(revoked_at, expires_at, last_used_at DESC, id DESC)`,
+  `CREATE TABLE IF NOT EXISTS transaction_tags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  color TEXT NOT NULL DEFAULT '#2563eb',
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+)`,
+  `CREATE TABLE IF NOT EXISTS transaction_tag_links (
+  transaction_id INTEGER NOT NULL,
+  tag_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  PRIMARY KEY (transaction_id, tag_id),
+  FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
+  FOREIGN KEY (tag_id) REFERENCES transaction_tags(id) ON DELETE CASCADE
+)`,
+  `CREATE INDEX IF NOT EXISTS idx_tag_links_tag ON transaction_tag_links(tag_id, transaction_id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions(transaction_date DESC, id DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_order_id ON transactions(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_transactions_bank_code ON transactions(bank_code)`,
@@ -514,6 +533,14 @@ async function runEnsureSchema(db: D1Database, dbKey: object): Promise<void> {
   }
 
   await db.batch(BOOTSTRAP_STATEMENTS.map((sql) => db.prepare(sql)));
+  const columns = await db.prepare('PRAGMA table_info(transactions)').all<{ name: string }>();
+  if (columns.results.length && !columns.results.some(r => r.name === 'exclude_from_report')) {
+    try {
+      await db.prepare('ALTER TABLE transactions ADD COLUMN exclude_from_report INTEGER NOT NULL DEFAULT 0').run();
+    } catch (e) {
+      if (!String(e).includes('duplicate column')) throw e;
+    }
+  }
 
   let ftsOk = false;
   try {
@@ -669,6 +696,8 @@ function mapTransactionRow(row: Record<string, unknown>): TransactionRecord {
     description: row.description ? String(row.description) : null,
     balance_after: row.balance_after !== null && row.balance_after !== undefined ? Number(row.balance_after) : null,
     source: String(row.source || 'email'),
+    exclude_from_report: Boolean(Number(row.exclude_from_report)),
+    ...(row.tags_json ? { tags: JSON.parse(String(row.tags_json)) } : {}),
     webhook_status: String(row.webhook_status || 'pending'),
     raw_data: row.raw_data ? String(row.raw_data) : null,
     created_at: String(row.created_at || ''),
@@ -1107,6 +1136,7 @@ export async function getSettings(db: D1Database, env: Env): Promise<AppSettings
     public_mask_customer_name: map.get('public_mask_customer_name') !== 'false',
     receipt_footer: map.get('receipt_footer') ?? 'Cảm ơn Quý khách và hẹn gặp lại!',
     qr_subtitle: map.get('qr_subtitle') ?? 'Quét mã VietQR để thanh toán',
+    report_exclude_rules: normalizeReportExcludeRules(map.get('report_exclude_rules')),
     qr_preset_tags: map.has('qr_preset_tags')
       ? parseJsonArray(map.get('qr_preset_tags'))
       : ['THANH TOAN', 'BAN 01', 'BAN 02', 'MANG VE'],
@@ -1350,6 +1380,9 @@ export async function updateSettings(
   }
   if (patch.qr_subtitle !== undefined) {
     entries.push(['qr_subtitle', String(patch.qr_subtitle).trim().slice(0, 120)]);
+  }
+  if (patch.report_exclude_rules !== undefined) {
+    entries.push(['report_exclude_rules', JSON.stringify(normalizeReportExcludeRules(patch.report_exclude_rules))]);
   }
   if (patch.qr_preset_tags !== undefined) {
     if (!Array.isArray(patch.qr_preset_tags)) {
@@ -1597,6 +1630,8 @@ export async function saveUniversalParserConfig(
 }
 
 export interface TransactionQueryFilters {
+  tag_id?: number;
+  report_visibility?: string;
   page?: number;
   limit?: number;
   search?: string;
@@ -1688,6 +1723,12 @@ export function buildTransactionWhere(
     }
   }
 
+  if (filters.tag_id && Number.isSafeInteger(filters.tag_id) && filters.tag_id > 0) {
+    clauses.push('id IN (SELECT transaction_id FROM transaction_tag_links WHERE tag_id = ?)');
+    params.push(filters.tag_id);
+  }
+  if (filters.report_visibility === 'hidden') clauses.push('exclude_from_report = 1');
+  if (filters.report_visibility === 'visible') clauses.push('exclude_from_report = 0');
   return {
     whereSql: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
     params,
@@ -1711,7 +1752,7 @@ export async function listTransactions(
 
   const dataStmt = db
     .prepare(
-      `SELECT ${TX_SUMMARY_COLUMNS} FROM transactions ${whereSql} ORDER BY transaction_date DESC, id DESC LIMIT ? OFFSET ?`,
+      `SELECT ${TX_SUMMARY_COLUMNS}, ${TAGS} FROM transactions ${whereSql} ORDER BY transaction_date DESC, id DESC LIMIT ? OFFSET ?`,
     )
     .bind(...params, limit, offset);
 
@@ -1729,7 +1770,7 @@ export async function listTransactions(
 export async function getTransactionDetail(db: D1Database, id: number): Promise<TransactionRecord | null> {
   await ensureSchema(db);
   const [txRes, delivRes] = await db.batch([
-    db.prepare('SELECT * FROM transactions WHERE id = ?').bind(id),
+    db.prepare(`SELECT *, ${TAGS} FROM transactions WHERE id = ?`).bind(id),
     db.prepare('SELECT * FROM webhook_deliveries WHERE transaction_id = ? ORDER BY id DESC').bind(id),
   ]);
   const row = (txRes.results?.[0] as Record<string, unknown> | undefined) ?? null;
@@ -1789,6 +1830,14 @@ export async function updateTransaction(
   const existing = await getTransactionDetail(db, id);
   if (!existing) return null;
 
+  if (patch.exclude_from_report !== undefined) {
+    if (typeof patch.exclude_from_report !== 'boolean') throw new TransactionValidationError('Cờ ẩn không hợp lệ');
+    if (Object.keys(patch).length === 1) {
+      await db.prepare('UPDATE transactions SET exclude_from_report=? WHERE id=?').bind(Number(patch.exclude_from_report), id).run();
+      invalidateDashboardCache(db);
+      return { transaction: { ...existing, exclude_from_report: patch.exclude_from_report }, updated_payment_links: [], core_changed: false };
+    }
+  }
   let nextAmount = existing.amount;
   if (patch.amount !== undefined) {
     const n = Number(patch.amount);
@@ -1871,7 +1920,8 @@ export async function updateTransaction(
     .prepare(
       `UPDATE transactions
        SET amount = ?, transaction_type = ?, bank_code = ?, bank_name = ?, account_number = ?,
-           order_id = ?, reference_code = ?, sender_name = ?, description = ?, balance_after = ?, transaction_date = ?
+           order_id = ?, reference_code = ?, sender_name = ?, description = ?, balance_after = ?, transaction_date = ?,
+           exclude_from_report = COALESCE(?,exclude_from_report)
        WHERE id = ?`,
     )
     .bind(
@@ -1886,6 +1936,7 @@ export async function updateTransaction(
       nextDescription,
       nextBalance,
       nextDate,
+      typeof patch.exclude_from_report === 'boolean' ? Number(patch.exclude_from_report) : null,
       id,
     )
     .run();
@@ -1894,6 +1945,7 @@ export async function updateTransaction(
   const updatedLinks: PaymentLinkRecord[] = [];
   const nextTx: TransactionRecord = {
     ...existing,
+    exclude_from_report: typeof patch.exclude_from_report === 'boolean' ? patch.exclude_from_report : existing.exclude_from_report,
     amount: nextAmount,
     transaction_type: nextType,
     bank_code: nextBankCode,
@@ -1984,7 +2036,7 @@ export async function exportTransactionsCsv(db: D1Database, filters: Transaction
   await ensureSchema(db);
   const { whereSql, params } = buildTransactionWhere(filters, ftsAvailableDbs.has(db as unknown as object));
   const { results } = await db
-    .prepare(`SELECT ${TX_SUMMARY_COLUMNS} FROM transactions ${whereSql} ORDER BY transaction_date DESC, id DESC LIMIT 5000`)
+    .prepare(`SELECT ${TX_SUMMARY_COLUMNS}, ${TAGS} FROM transactions ${whereSql} ORDER BY transaction_date DESC, id DESC LIMIT 5000`)
     .bind(...params)
     .all<Record<string, unknown>>();
 
@@ -2013,6 +2065,8 @@ export async function exportTransactionsCsv(db: D1Database, filters: Transaction
     'Nội dung',
     'Nguồn',
     'Trạng thái Webhook',
+    'Thẻ',
+    'Ẩn khỏi báo cáo',
   ];
 
   const lines = [headers.join(',')];
@@ -2032,6 +2086,8 @@ export async function exportTransactionsCsv(db: D1Database, filters: Transaction
         tx.description || '',
         tx.source,
         tx.webhook_status,
+        tx.tags?.map(t => t.name).join(' | ') || '',
+        tx.exclude_from_report ? 'Có' : 'Không',
       ]
         .map(escapeCsv)
         .join(','),
@@ -2132,7 +2188,7 @@ export async function getDashboardSummary(db: D1Database): Promise<DashboardSumm
           SUM(amount) AS total_amt,
           COUNT(*) AS tx_cnt
          FROM transactions
-         WHERE transaction_date >= ?
+         WHERE transaction_date >= ? AND exclude_from_report = 0
          GROUP BY vn_day, transaction_type, bank_code, acc_num`,
       )
       .bind(sevenDaysStartIso),
