@@ -1,3 +1,4 @@
+import { fetchWithRetry } from './fetch-with-retry';
 import type { CreateDebtInput, CreateDebtPaymentInput, DebtRecord, DebtSummary, UpdateDebtInput } from '../shared/types';
 import type { StoredMail } from '../shared/mail';
 import type {
@@ -75,7 +76,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const isDiagnostics = path.startsWith('/api/system/diagnostics');
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetchWithRetry(path, {
       credentials: 'same-origin',
       ...init,
       headers: {
@@ -307,7 +308,7 @@ export const api = {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== '') qs.set(k, v);
     }
-    const res = await fetch(`/api/transactions/export.csv?${qs.toString()}`, {
+    const res = await fetchWithRetry(`/api/transactions/export.csv?${qs.toString()}`, {
       credentials: 'same-origin',
     });
     if (!res.ok) throw new Error('Không thể xuất CSV');
@@ -953,7 +954,7 @@ export const api = {
 };
 
 async function staffRequestJson<T>(url: string, token: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetchWithRetry(url, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
