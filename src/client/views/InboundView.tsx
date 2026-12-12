@@ -1823,9 +1823,9 @@ export function InboundView({
                         {ev.transaction_id && (
                           <span className="badge badge-success mono">GD #{ev.transaction_id}</span>
                         )}
-                        {ev.channel === 'email' && onOpenMail ? (
+                        {onOpenMail ? (
                           <button type="button" className="btn btn-sm" onClick={() => onOpenMail(ev.id)}>
-                            Đọc thư
+                            {ev.channel === 'email' ? 'Đọc thư' : 'Xem chi tiết'}
                           </button>
                         ) : null}
                         {!ev.transaction_id &&
@@ -1906,9 +1906,9 @@ export function InboundView({
                               ) : (
                                 friendlyEventExplanation(ev)
                               )}
-                              {ev.channel === 'email' && onOpenMail ? (
+                              {onOpenMail ? (
                                 <button type="button" className="btn btn-sm" onClick={() => onOpenMail(ev.id)}>
-                                  Đọc thư
+                                  {ev.channel === 'email' ? 'Đọc thư' : 'Xem chi tiết'}
                                 </button>
                               ) : null}
                               {!ev.transaction_id &&
